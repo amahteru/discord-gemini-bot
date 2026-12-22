@@ -9,11 +9,11 @@ import type {
 	AskJob,
 	DiscordComponent,
 	DiscordEmbed,
-	DiscordMessage,
 	DiscordUser,
 	Env,
 	GeminiHistoryItem,
 	GeminiPart,
+	Interaction,
 } from "./types";
 
 async function sendDiscordMessage(
@@ -63,13 +63,11 @@ function flattenComponents(
 }
 
 function extractTargetMessage(
-	data: {
-		target_id: string;
-		resolved?: { messages?: Record<string, DiscordMessage> };
-	},
+	data: Interaction["data"],
 	userObj: DiscordUser | undefined,
 ): { text: string; images: string[] } | null {
-	const targetMsg = data.resolved?.messages?.[data.target_id];
+	const targetMsg =
+		data.target_id && data.resolved?.messages?.[data.target_id];
 	if (!targetMsg) return null;
 
 	const targetAuthor =
@@ -123,6 +121,12 @@ function emptyMessageResponse(): Response {
 	});
 }
 
+const QUOTE_MODAL_PREFIX = "quote_ask_modal:";
+
+function getHistoryKey(channelId: string): string {
+	return `history_${channelId}`;
+}
+
 const HELP_TEXT = [
 	"**使用方法**",
 	"- `/ask`：向 AI 提问，可以附带一张图片。",
@@ -137,11 +141,7 @@ const HELP_TEXT = [
 	"同一个频道里的所有人共用一份对话记忆。",
 ].join("\n");
 
-function formatMessageLink(interaction: {
-	guild_id?: string;
-	channel_id: string;
-	data: { target_id: string };
-}): string {
+function formatMessageLink(interaction: Interaction): string {
 	const { guild_id, channel_id, data } = interaction;
 	return `> [原消息](https://discord.com/channels/${guild_id || "@me"}/${channel_id}/${data.target_id})`;
 }
@@ -150,11 +150,11 @@ function formatQuestion(question: string): string {
 	return `> **提问:** ${question.replaceAll("\n", "\n> ")}`;
 }
 
-function getInteractionContext(interaction: {
-	channel_id: string;
-	member?: { nick?: string; user?: DiscordUser };
-	user?: DiscordUser;
-}): { channelId: string; userObj: DiscordUser | undefined; userName: string } {
+function getInteractionContext(interaction: Interaction): {
+	channelId: string;
+	userObj: DiscordUser | undefined;
+	userName: string;
+} {
 	const userObj = interaction.member?.user || interaction.user;
 	const userName =
 		interaction.member?.nick ||
@@ -173,6 +173,133 @@ async function startAsk(env: Env, id: string, job: AskJob): Promise<void> {
 			job.displayMessage,
 			"启动任务失败，请稍后再试。",
 		]).catch((e) => console.error("Failed to send error reply:", e));
+	}
+}
+
+function openQuoteModal(
+	env: Env,
+	ctx: ExecutionContext,
+	interaction: Interaction,
+): Response {
+	const { userObj } = getInteractionContext(interaction);
+	const extracted = extractTargetMessage(interaction.data, userObj);
+	if (!extracted) return emptyMessageResponse();
+
+	const quoteKey = `quote_${interaction.id}`;
+	const quoteData = JSON.stringify({
+		text: extracted.text,
+		images: extracted.images,
+		link: formatMessageLink(interaction),
+	});
+	ctx.waitUntil(
+		env.MEMORY_KV.put(quoteKey, quoteData, {
+			expirationTtl: 300,
+		}).catch((e) => console.error("Failed to save quote to KV:", e)),
+	);
+
+	return Response.json({
+		type: 9,
+		data: {
+			title: "引用并提问",
+			custom_id: QUOTE_MODAL_PREFIX + quoteKey,
+			components: [
+				{
+					type: 1,
+					components: [
+						{
+							type: 4,
+							custom_id: "question",
+							label: "你的问题",
+							style: 2,
+							min_length: 1,
+							max_length: 1000,
+							required: true,
+						},
+					],
+				},
+			],
+		},
+	});
+}
+
+function respondToAsk(
+	env: Env,
+	ctx: ExecutionContext,
+	interaction: Interaction,
+): Response {
+	const { channelId, userObj, userName } = getInteractionContext(interaction);
+	let prompt: string;
+	let imageUrls: string[] = [];
+	let displayMessage: string;
+
+	if (interaction.data.name === "ask") {
+		const { options, resolved } = interaction.data;
+		prompt = options?.find((opt) => opt.name === "问题")?.value || "";
+		const attachmentId = options?.find((opt) => opt.name === "图片")?.value;
+		const attachment = attachmentId && resolved?.attachments?.[attachmentId];
+		if (attachment) imageUrls.push(attachment.url);
+		displayMessage = [
+			formatQuestion(prompt),
+			...imageUrls.map((url) => `[图片](${url})`),
+		].join("\n");
+	} else {
+		const extracted = extractTargetMessage(interaction.data, userObj);
+		if (!extracted) return emptyMessageResponse();
+		prompt = extracted.text;
+		imageUrls = extracted.images;
+		displayMessage = formatMessageLink(interaction);
+	}
+
+	ctx.waitUntil(
+		startAsk(env, interaction.id, {
+			prompt: `[用户 ${userName}]: ${prompt || "[图片]"}`,
+			token: interaction.token,
+			channelId,
+			displayMessage,
+			imageUrls,
+		}),
+	);
+
+	return Response.json({ type: 5 });
+}
+
+async function submitQuote(
+	env: Env,
+	interaction: Interaction,
+	quoteKey: string,
+): Promise<void> {
+	try {
+		const { channelId, userName } = getInteractionContext(interaction);
+		let quotedText = "(无法获取引用的消息，可能已过期)";
+		let imageUrls: string[] = [];
+		let displayPrefix = "";
+		const rawQuote = await env.MEMORY_KV.get(quoteKey);
+		if (rawQuote) {
+			const parsed = JSON.parse(rawQuote);
+			quotedText = parsed.text;
+			imageUrls = parsed.images;
+			displayPrefix = `${parsed.link}\n`;
+		}
+
+		const question =
+			interaction.data.components
+				?.flatMap((row) => row.components ?? [])
+				.find((comp) => comp.custom_id === "question")?.value ?? "";
+
+		await startAsk(env, interaction.id, {
+			prompt: `[用户 ${userName}]: ${question}\n\n${quotedText}`,
+			token: interaction.token,
+			channelId,
+			displayMessage: displayPrefix + formatQuestion(question),
+			imageUrls,
+		});
+	} catch (e) {
+		console.error("Error in modal submit processing:", e);
+		await sendDiscordMessage(
+			env,
+			interaction.token,
+			"处理引用时发生内部错误。",
+		).catch((e) => console.error("Failed to send error reply:", e));
 	}
 }
 
@@ -218,169 +345,38 @@ export default {
 			return new Response("Bad request signature", { status: 401 });
 		}
 
-		const interaction = JSON.parse(body);
+		const interaction: Interaction = JSON.parse(body);
 
 		if (interaction.type === 1) {
 			return Response.json({ type: 1 });
 		}
 
 		if (interaction.type === 2) {
-			const commandName = interaction.data.name;
-			const { channelId, userObj, userName } =
-				getInteractionContext(interaction);
-
-			if (commandName === "clear") {
-				await env.MEMORY_KV.delete(`history_${channelId}`);
-				return Response.json({
-					type: 4,
-					data: { content: "已清除本频道的记忆。" },
-				});
-			}
-
-			if (commandName === "help") {
-				return Response.json({
-					type: 4,
-					data: { content: HELP_TEXT, flags: 64 },
-				});
-			}
-
-			if (commandName === "Quote & Ask") {
-				const extracted = extractTargetMessage(interaction.data, userObj);
-				if (!extracted) return emptyMessageResponse();
-
-				const quoteKey = `quote_${interaction.id}`;
-				const quoteData = JSON.stringify({
-					text: extracted.text,
-					images: extracted.images,
-					link: formatMessageLink(interaction),
-				});
-				ctx.waitUntil(
-					env.MEMORY_KV.put(quoteKey, quoteData, {
-						expirationTtl: 300,
-					}).catch((e) => console.error("Failed to save quote to KV:", e)),
-				);
-
-				return Response.json({
-					type: 9,
-					data: {
-						title: "引用并提问",
-						custom_id: `quote_ask_modal:${quoteKey}`,
-						components: [
-							{
-								type: 1,
-								components: [
-									{
-										type: 4,
-										custom_id: "question",
-										label: "你的问题",
-										style: 2,
-										min_length: 1,
-										max_length: 1000,
-										required: true,
-									},
-								],
-							},
-						],
-					},
-				});
-			}
-
-			if (commandName === "ask" || commandName === "Ask Bot") {
-				let prompt = "";
-				let imageUrls: string[] = [];
-				let displayMessage: string;
-
-				if (commandName === "ask") {
-					const options = interaction.data.options;
-					prompt =
-						options?.find(
-							(opt: { name: string; value: string }) => opt.name === "问题",
-						)?.value || "";
-					const attachmentId = options?.find(
-						(opt: { name: string; value: string }) => opt.name === "图片",
-					)?.value;
-					const attachment =
-						interaction.data.resolved?.attachments?.[attachmentId];
-					if (attachment) imageUrls.push(attachment.url);
-					displayMessage = [
-						formatQuestion(prompt),
-						...imageUrls.map((url) => `[图片](${url})`),
-					].join("\n");
-				} else {
-					const extracted = extractTargetMessage(interaction.data, userObj);
-					if (!extracted) return emptyMessageResponse();
-					prompt = extracted.text;
-					imageUrls = extracted.images;
-					displayMessage = formatMessageLink(interaction);
-				}
-
-				const finalPrompt = `[用户 ${userName}]: ${prompt || "[图片]"}`;
-				ctx.waitUntil(
-					startAsk(env, interaction.id, {
-						prompt: finalPrompt,
-						token: interaction.token,
-						channelId,
-						displayMessage,
-						imageUrls,
-					}),
-				);
-
-				return Response.json({ type: 5 });
+			switch (interaction.data.name) {
+				case "clear":
+					await env.MEMORY_KV.delete(getHistoryKey(interaction.channel_id));
+					return Response.json({
+						type: 4,
+						data: { content: "已清除本频道的记忆。" },
+					});
+				case "help":
+					return Response.json({
+						type: 4,
+						data: { content: HELP_TEXT, flags: 64 },
+					});
+				case "Quote & Ask":
+					return openQuoteModal(env, ctx, interaction);
+				case "ask":
+				case "Ask Bot":
+					return respondToAsk(env, ctx, interaction);
 			}
 		}
 
 		if (interaction.type === 5) {
-			const customId = interaction.data?.custom_id;
-			if (customId?.startsWith("quote_ask_modal:")) {
-				const quoteKey = customId.substring("quote_ask_modal:".length);
-				const { channelId, userName } = getInteractionContext(interaction);
-
-				ctx.waitUntil(
-					(async () => {
-						try {
-							let quotedText = "(无法获取引用的消息，可能已过期)";
-							let imageUrls: string[] = [];
-							let displayPrefix = "";
-							const rawQuote = await env.MEMORY_KV.get(quoteKey);
-							if (rawQuote) {
-								const parsed = JSON.parse(rawQuote);
-								quotedText = parsed.text;
-								imageUrls = parsed.images;
-								displayPrefix = `${parsed.link}\n`;
-							}
-
-							const components = interaction.data.components;
-							let question = "";
-
-							for (const row of components) {
-								if (row.components) {
-									for (const comp of row.components) {
-										if (comp.custom_id === "question") {
-											question = comp.value;
-										}
-									}
-								}
-							}
-
-							const finalPrompt = `[用户 ${userName}]: ${question}\n\n${quotedText}`;
-							await startAsk(env, interaction.id, {
-								prompt: finalPrompt,
-								token: interaction.token,
-								channelId,
-								displayMessage: displayPrefix + formatQuestion(question),
-								imageUrls,
-							});
-						} catch (e) {
-							console.error("Error in modal submit processing:", e);
-							await sendDiscordMessage(
-								env,
-								interaction.token,
-								"处理引用时发生内部错误。",
-							).catch((e) => console.error("Failed to send error reply:", e));
-						}
-					})(),
-				);
-
+			const customId = interaction.data.custom_id;
+			if (customId?.startsWith(QUOTE_MODAL_PREFIX)) {
+				const quoteKey = customId.substring(QUOTE_MODAL_PREFIX.length);
+				ctx.waitUntil(submitQuote(env, interaction, quoteKey));
 				return Response.json({ type: 5 });
 			}
 		}
@@ -396,7 +392,7 @@ const MAX_OUTPUT_TOKENS = 8192;
 
 type ApiData = {
 	candidates?: {
-		content?: { parts?: { text?: string }[] };
+		content?: { parts?: GeminiPart[] };
 		finishReason?: string;
 	}[];
 	error?: { message?: string };
@@ -427,7 +423,7 @@ function sanitizeHistory(history: GeminiHistoryItem[]): GeminiHistoryItem[] {
 		const h = history[i];
 		if (
 			h?.role === expectedRole &&
-			h.parts?.some((p: GeminiPart) => p.text?.trim())
+			h.parts?.some((p) => p.text?.trim())
 		) {
 			sanitized.unshift(h);
 			expectedRole = expectedRole === "user" ? "model" : "user";
@@ -488,8 +484,8 @@ function extractReply(
 	const parts = apiData?.candidates?.[0]?.content?.parts;
 	if (Array.isArray(parts)) {
 		replyText = parts
-			.filter((part: GeminiPart) => !part.thought)
-			.map((part: GeminiPart) => part.text || "")
+			.filter((part) => !part.thought)
+			.map((part) => part.text || "")
 			.join("")
 			.replace(/\$\\rightarrow\$/g, "->")
 			.replace(/\$\\Rightarrow\$/g, "=>")
@@ -541,7 +537,7 @@ async function handleAskCommand(
 	const startTime = Date.now();
 	const timeLeft = () => MAX_ASK_TIME_MS - (Date.now() - startTime);
 	try {
-		const historyKey = `history_${channelId}`;
+		const historyKey = getHistoryKey(channelId);
 
 		const [storedHistory, images] = await Promise.all([
 			loadHistory(env, historyKey),
@@ -596,7 +592,7 @@ async function handleAskCommand(
 				{ role: "model", parts: [{ text: replyText }] },
 			].map((h) => ({
 				...h,
-				parts: h.parts.filter((p: GeminiPart) => !p.inlineData),
+				parts: h.parts.filter((p) => !p.inlineData),
 			}));
 			saving = env.MEMORY_KV.put(
 				historyKey,

@@ -37,6 +37,27 @@ export interface DiscordMessage {
 	components?: DiscordComponent[];
 }
 
+export interface Interaction {
+	id: string;
+	type: number;
+	token: string;
+	guild_id?: string;
+	channel_id: string;
+	member?: { nick?: string; user?: DiscordUser };
+	user?: DiscordUser;
+	data: {
+		name?: string;
+		target_id?: string;
+		custom_id?: string;
+		options?: { name: string; value: string }[];
+		resolved?: {
+			messages?: Record<string, DiscordMessage>;
+			attachments?: Record<string, DiscordMedia>;
+		};
+		components?: { components?: { custom_id: string; value: string }[] }[];
+	};
+}
+
 export interface GeminiPart {
 	text?: string;
 	inlineData?: {
