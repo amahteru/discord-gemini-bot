@@ -196,7 +196,7 @@ export default {
 				await env.MEMORY_KV.delete(`history_${channelId}`);
 				return Response.json({
 					type: 4,
-					data: { content: "已清除本频道的记忆，最多 1 分钟后生效。" },
+					data: { content: "已清除本频道的记忆。" },
 				});
 			}
 
