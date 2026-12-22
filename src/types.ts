@@ -36,5 +36,6 @@ export interface Env {
 	GEMINI_API_KEY: string;
 	SYSTEM_PROMPT?: string;
 	GEMINI_MODEL?: string;
+	GEMINI_THINKING_LEVEL?: string;
 	MEMORY_KV: KVNamespace;
 }

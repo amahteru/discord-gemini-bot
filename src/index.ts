@@ -354,6 +354,7 @@ function buildApiRequest(
 		contents: history,
 		generationConfig: {
 			maxOutputTokens: MAX_OUTPUT_TOKENS,
+			thinkingConfig: { thinkingLevel: env.GEMINI_THINKING_LEVEL || "low" },
 		},
 	};
 	if (env.SYSTEM_PROMPT) {
