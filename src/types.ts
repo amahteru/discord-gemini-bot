@@ -72,6 +72,14 @@ export interface GeminiHistoryItem {
 	parts: GeminiPart[];
 }
 
+export interface GeminiResponse {
+	candidates?: {
+		content?: { parts?: GeminiPart[] };
+		finishReason?: string;
+	}[];
+	error?: { message?: string };
+}
+
 export interface AskJob {
 	prompt: string;
 	token: string;

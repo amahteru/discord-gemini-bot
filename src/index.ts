@@ -13,6 +13,7 @@ import type {
 	Env,
 	GeminiHistoryItem,
 	GeminiPart,
+	GeminiResponse,
 	Interaction,
 } from "./types";
 
@@ -294,7 +295,7 @@ async function submitQuote(
 			imageUrls,
 		});
 	} catch (e) {
-		console.error("Error in modal submit processing:", e);
+		console.error("Failed to process quote submission:", e);
 		await sendDiscordMessage(
 			env,
 			interaction.token,
@@ -390,14 +391,6 @@ const MAX_RETRIES = 2;
 const MAX_HISTORY_LENGTH = 16;
 const MAX_OUTPUT_TOKENS = 8192;
 
-type ApiData = {
-	candidates?: {
-		content?: { parts?: GeminiPart[] };
-		finishReason?: string;
-	}[];
-	error?: { message?: string };
-};
-
 async function loadHistory(
 	env: Env,
 	historyKey: string,
@@ -464,10 +457,13 @@ function buildApiRequest(
 
 function extractReply(
 	apiRes: Response,
-	apiData: ApiData | undefined,
+	apiData: GeminiResponse,
 ): { replyText: string; isError: boolean } {
 	if (!apiRes.ok) {
-		console.error("API Error:", JSON.stringify(apiData, null, 2));
+		console.error(
+			"Failed to call Gemini API:",
+			JSON.stringify(apiData, null, 2),
+		);
 		if (apiRes.status === 429) {
 			return {
 				replyText: "抱歉，服务当前请求过多被限流，请稍候重试。",
@@ -480,20 +476,17 @@ function extractReply(
 		};
 	}
 
-	let replyText = "";
-	const parts = apiData?.candidates?.[0]?.content?.parts;
-	if (Array.isArray(parts)) {
-		replyText = parts
-			.filter((part) => !part.thought)
-			.map((part) => part.text || "")
-			.join("")
-			.replace(/\$\\rightarrow\$/g, "->")
-			.replace(/\$\\Rightarrow\$/g, "=>")
-			.trim();
-	}
+	const candidate = apiData.candidates?.[0];
+	const replyText = (candidate?.content?.parts ?? [])
+		.filter((part) => !part.thought)
+		.map((part) => part.text || "")
+		.join("")
+		.replace(/\$\\rightarrow\$/g, "->")
+		.replace(/\$\\Rightarrow\$/g, "=>")
+		.trim();
 	if (replyText) return { replyText, isError: false };
 
-	const finishReason = apiData?.candidates?.[0]?.finishReason;
+	const finishReason = candidate?.finishReason;
 	if (finishReason === "MAX_TOKENS") {
 		return {
 			replyText:
@@ -508,7 +501,7 @@ function extractReply(
 		};
 	}
 	console.error(
-		"Gemini API Unexpected Response:",
+		"Failed to read Gemini response:",
 		JSON.stringify(apiData, null, 2),
 	);
 	return {
@@ -557,17 +550,16 @@ async function handleAskCommand(
 		const requestBody = JSON.stringify(apiRequest.body);
 
 		let apiRes: Response;
-		let apiData: ApiData | undefined;
+		let apiData: GeminiResponse;
 		for (let attempt = 0; ; attempt++) {
-			const res = await fetch(apiRequest.url, {
+			apiRes = await fetch(apiRequest.url, {
 				method: "POST",
 				headers: apiRequest.headers,
 				body: requestBody,
 				signal: AbortSignal.timeout(timeLeft()),
 			});
-			apiRes = res;
-			apiData = await res.json<ApiData>().catch(() => ({
-				error: { message: `Invalid JSON response: ${res.statusText}` },
+			apiData = await apiRes.json<GeminiResponse>().catch(() => ({
+				error: { message: `Invalid JSON response: ${apiRes.statusText}` },
 			}));
 
 			if (apiRes.status < 500 || attempt >= MAX_RETRIES || timeLeft() < 4000) {
@@ -599,7 +591,7 @@ async function handleAskCommand(
 				JSON.stringify(historyToSave),
 			).catch((e) => console.error("Failed to save history to KV:", e));
 
-			if (apiData?.candidates?.[0]?.finishReason === "MAX_TOKENS") {
+			if (apiData.candidates?.[0]?.finishReason === "MAX_TOKENS") {
 				sections.push("⚠️ 回答超出长度上限，后面的内容已被截断。");
 			}
 			const failedImages = images.filter((image) => !image).length;
