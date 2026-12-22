@@ -36,16 +36,22 @@ async function sendDiscordMessage(
 function extractMessageContent(
 	targetMsg: DiscordMessage,
 	userObj: DiscordUser | undefined,
-): { text: string; images: string[] } {
+): { text: string; images: string[] } | null {
 	const targetAuthor =
 		targetMsg.author?.global_name ||
 		targetMsg.author?.username ||
 		"Unknown User";
 
-	const content =
-		targetMsg.content ||
-		targetMsg.message_snapshots?.[0]?.message?.content ||
-		"";
+	const forwarded = targetMsg.message_snapshots?.[0]?.message;
+	const content = targetMsg.content || forwarded?.content || "";
+	const images = [
+		...(targetMsg.attachments ?? []),
+		...(forwarded?.attachments ?? []),
+	]
+		.filter((att: DiscordAttachment) => att.content_type?.startsWith("image/"))
+		.map((att) => att.url);
+
+	if (!content.trim() && images.length === 0) return null;
 
 	let text: string;
 	if (userObj?.id && targetMsg.author?.id === userObj.id) {
@@ -54,11 +60,18 @@ function extractMessageContent(
 		text = `(引用了 ${targetAuthor} 的消息: "${content}")`;
 	}
 
-	const images = (targetMsg.attachments ?? [])
-		.filter((att: DiscordAttachment) => att.content_type?.startsWith("image/"))
-		.map((att) => att.url);
-
 	return { text, images };
+}
+
+function emptyMessageResponse(): Response {
+	return Response.json({
+		type: 4,
+		data: { content: "这条消息没有可读取的文字或图片。", flags: 64 },
+	});
+}
+
+function formatQuestion(question: string): string {
+	return `> **提问:** ${question.replaceAll("\n", "\n> ")}`;
 }
 
 function getInteractionContext(interaction: {
@@ -121,23 +134,20 @@ export default {
 			if (commandName === "Quote & Ask") {
 				const targetId = interaction.data.target_id;
 				const messages = interaction.data.resolved?.messages;
-				let quotedText = "";
-				let quotedImages: string[] = [];
+				const extracted =
+					messages?.[targetId] &&
+					extractMessageContent(messages[targetId], userObj);
+				if (!extracted) return emptyMessageResponse();
 
-				if (messages?.[targetId]) {
-					const extracted = extractMessageContent(messages[targetId], userObj);
-					quotedText = extracted.text;
-					quotedImages = extracted.images;
-
-					if (quotedText.length > 4000) {
-						quotedText = `${quotedText.substring(0, 3995)}...`;
-					}
+				let quotedText = extracted.text;
+				if (quotedText.length > 4000) {
+					quotedText = `${quotedText.substring(0, 3995)}...`;
 				}
 
 				const quoteKey = `quote_${interaction.id}`;
 				const quoteData = JSON.stringify({
 					text: quotedText,
-					images: quotedImages,
+					images: extracted.images,
 				});
 				ctx.waitUntil(
 					env.MEMORY_KV.put(quoteKey, quoteData, {
@@ -194,42 +204,29 @@ export default {
 				} else {
 					const targetId = interaction.data.target_id;
 					const messages = interaction.data.resolved?.messages;
-					if (messages?.[targetId]) {
-						const extracted = extractMessageContent(
-							messages[targetId],
-							userObj,
-						);
-						prompt = extracted.text;
-						imageUrls = extracted.images;
-					}
+					const extracted =
+						messages?.[targetId] &&
+						extractMessageContent(messages[targetId], userObj);
+					if (!extracted) return emptyMessageResponse();
+					prompt = extracted.text;
+					imageUrls = extracted.images;
 				}
 
-				if (prompt || imageUrls.length > 0) {
-					const finalPrompt = `[用户 ${userName}]: ${prompt || "[图片]"}`;
-					let displayMessage: string | undefined;
-					if (commandName === "ask") {
-						displayMessage = [`> **提问:** ${prompt}`, ...imageUrls].join("\n");
-					}
-					ctx.waitUntil(
-						handleAskCommand(
-							finalPrompt,
-							interaction.token,
-							env,
-							channelId,
-							displayMessage,
-							imageUrls,
-						),
-					);
-				} else {
-					ctx.waitUntil(
-						handleAskCommand(
-							`[用户 ${userName}]: 无法读取消息内容或内容为空。`,
-							interaction.token,
-							env,
-							channelId,
-						),
-					);
-				}
+				const finalPrompt = `[用户 ${userName}]: ${prompt || "[图片]"}`;
+				const displayMessage =
+					commandName === "ask"
+						? [formatQuestion(prompt), ...imageUrls].join("\n")
+						: undefined;
+				ctx.waitUntil(
+					handleAskCommand(
+						finalPrompt,
+						interaction.token,
+						env,
+						channelId,
+						displayMessage,
+						imageUrls,
+					),
+				);
 
 				return Response.json({ type: 5 });
 			}
@@ -269,7 +266,7 @@ export default {
 							}
 
 							const finalPrompt = `[用户 ${userName}]: ${question}\n\n${quotedText}`;
-							const displayMessage = `> **提问:** ${question}`;
+							const displayMessage = formatQuestion(question);
 							await handleAskCommand(
 								finalPrompt,
 								interaction.token,
@@ -514,11 +511,22 @@ async function handleAskCommand(
 			).catch(console.error);
 		}
 
-		await sendReply(
-			env,
-			token,
-			displayMessage ? `${displayMessage}\n\n${replyText}` : replyText,
-		);
+		const sections = [
+			displayMessage,
+			findOpenFence(replyText) ? `${replyText}\n\`\`\`` : replyText,
+		];
+		if (!isError) {
+			if (apiData?.candidates?.[0]?.finishReason === "MAX_TOKENS") {
+				sections.push("⚠️ 回答超出长度上限，后面的内容已被截断。");
+			}
+			const failedImages = images.filter((image) => !image).length;
+			if (failedImages > 0) {
+				sections.push(
+					`⚠️ 有 ${failedImages} 张图片下载失败，AI 没有看到这些图片。`,
+				);
+			}
+		}
+		await sendReply(env, token, sections.filter(Boolean).join("\n\n"));
 		await saving;
 	} catch (e: unknown) {
 		console.error(e);
@@ -534,32 +542,44 @@ async function handleAskCommand(
 	}
 }
 
+function findOpenFence(text: string): string | undefined {
+	const fences = text.match(/^[ \t]{0,12}```[^`\n]{0,50}$/gm) ?? [];
+	return fences.length % 2 !== 0 ? fences.at(-1) : undefined;
+}
+
 function splitMessageChunks(text: string, maxLength: number): string[] {
 	const chunks: string[] = [];
+	const closingFence = "\n```";
 	let remaining = text;
 
-	while (remaining.length > 0) {
-		if (remaining.length <= maxLength) {
-			chunks.push(remaining);
-			break;
+	while (remaining.length > maxLength) {
+		const breakIndex = findSafeBreakPoint(
+			remaining,
+			maxLength - closingFence.length,
+		);
+		const chunk = remaining.substring(0, breakIndex);
+		const rest = remaining.substring(breakIndex);
+		const openFence = findOpenFence(chunk);
+
+		if (openFence) {
+			chunks.push(chunk + closingFence);
+			const code = rest.replace(/^\n/, "");
+			const closed = code.replace(/^[ \t]*```[ \t]*(\n+|$)/, "");
+			remaining = closed === code ? `${openFence}\n${code}` : closed;
+		} else {
+			chunks.push(chunk);
+			remaining = rest.replace(/^\n+/, "");
 		}
-
-		const breakIndex = findSafeBreakPoint(remaining, maxLength);
-
-		chunks.push(remaining.substring(0, breakIndex));
-		remaining = remaining.substring(breakIndex).replace(/^\n+/, "");
 	}
+	if (remaining) chunks.push(remaining);
 
 	return chunks;
 }
 
 function findSafeBreakPoint(text: string, maxLength: number): number {
 	const candidate = text.substring(0, maxLength);
-	const fenceMatches = candidate.match(/^```/gm);
-	const fenceCount = fenceMatches ? fenceMatches.length : 0;
-	const insideCodeBlock = fenceCount % 2 !== 0;
 
-	if (insideCodeBlock) {
+	if (findOpenFence(candidate)) {
 		const lastFenceIndex = candidate.lastIndexOf("\n```");
 		if (lastFenceIndex > maxLength * 0.3) {
 			return lastFenceIndex;
