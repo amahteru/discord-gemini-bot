@@ -30,6 +30,14 @@ export interface GeminiHistoryItem {
 	parts: GeminiPart[];
 }
 
+export interface AskJob {
+	prompt: string;
+	token: string;
+	channelId: string;
+	displayMessage?: string;
+	imageUrls: string[];
+}
+
 export interface Env {
 	DISCORD_PUBLIC_KEY: string;
 	DISCORD_APPLICATION_ID: string;
@@ -38,4 +46,5 @@ export interface Env {
 	GEMINI_MODEL?: string;
 	GEMINI_THINKING_LEVEL?: string;
 	MEMORY_KV: KVNamespace;
+	ASK_WORKFLOW: Workflow<AskJob>;
 }

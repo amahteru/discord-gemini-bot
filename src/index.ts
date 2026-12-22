@@ -1,6 +1,12 @@
+import {
+	WorkflowEntrypoint,
+	type WorkflowEvent,
+	type WorkflowStep,
+} from "cloudflare:workers";
 import { Buffer } from "node:buffer";
 import { verifyKey } from "discord-interactions";
 import type {
+	AskJob,
 	DiscordAttachment,
 	DiscordMessage,
 	DiscordUser,
@@ -89,6 +95,29 @@ function getInteractionContext(interaction: {
 		userObj?.username ||
 		"Unknown";
 	return { channelId, userObj, userName };
+}
+
+async function startAsk(env: Env, id: string, job: AskJob) {
+	try {
+		await env.ASK_WORKFLOW.create({ id, params: job });
+	} catch (e) {
+		console.error("Failed to start ask workflow:", e);
+		await sendDiscordMessage(
+			env,
+			job.token,
+			"启动任务失败，请稍后再试。",
+		).catch(console.error);
+	}
+}
+
+export class AskWorkflow extends WorkflowEntrypoint<Env, AskJob> {
+	async run(event: Readonly<WorkflowEvent<AskJob>>, step: WorkflowStep) {
+		await step.do(
+			"ask",
+			{ retries: { limit: 0, delay: 0 }, timeout: "3 minutes" },
+			() => handleAskCommand(this.env, event.payload),
+		);
+	}
 }
 
 export default {
@@ -218,14 +247,13 @@ export default {
 						? [formatQuestion(prompt), ...imageUrls].join("\n")
 						: undefined;
 				ctx.waitUntil(
-					handleAskCommand(
-						finalPrompt,
-						interaction.token,
-						env,
+					startAsk(env, interaction.id, {
+						prompt: finalPrompt,
+						token: interaction.token,
 						channelId,
 						displayMessage,
 						imageUrls,
-					),
+					}),
 				);
 
 				return Response.json({ type: 5 });
@@ -266,15 +294,13 @@ export default {
 							}
 
 							const finalPrompt = `[用户 ${userName}]: ${question}\n\n${quotedText}`;
-							const displayMessage = formatQuestion(question);
-							await handleAskCommand(
-								finalPrompt,
-								interaction.token,
-								env,
+							await startAsk(env, interaction.id, {
+								prompt: finalPrompt,
+								token: interaction.token,
 								channelId,
-								displayMessage,
+								displayMessage: formatQuestion(question),
 								imageUrls,
-							);
+							});
 						} catch (e) {
 							console.error("Error in modal submit processing:", e);
 							await sendDiscordMessage(
@@ -294,7 +320,7 @@ export default {
 	},
 };
 
-const MAX_WORKER_TIME = 28000;
+const MAX_ASK_TIME = 120000;
 const DISCORD_REPLY_RESERVE_MS = 2000;
 const MAX_RETRIES = 2;
 const MAX_HISTORY_LENGTH = 16;
@@ -438,16 +464,12 @@ async function sendReply(env: Env, token: string, text: string) {
 }
 
 async function handleAskCommand(
-	prompt: string,
-	token: string,
 	env: Env,
-	channelId: string,
-	displayMessage?: string,
-	imageUrls: string[] = [],
+	{ prompt, token, channelId, displayMessage, imageUrls }: AskJob,
 ) {
 	const startTime = Date.now();
 	const timeLeft = () =>
-		MAX_WORKER_TIME - DISCORD_REPLY_RESERVE_MS - (Date.now() - startTime);
+		MAX_ASK_TIME - DISCORD_REPLY_RESERVE_MS - (Date.now() - startTime);
 	try {
 		const historyKey = `history_${channelId}`;
 
