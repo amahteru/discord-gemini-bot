@@ -591,7 +591,7 @@ async function handleAskCommand(
 			const failedImages = images.filter((image) => !image).length;
 			if (failedImages > 0) {
 				sections.push(
-					`⚠️ 有 ${failedImages} 张图片下载失败，AI 没有看到这些图片。`,
+					`⚠️ 有 ${failedImages} 张图片无法读取，AI 没有看到这些图片。`,
 				);
 			}
 		}
@@ -660,6 +660,7 @@ function findSafeBreakPoint(text: string, maxLength: number): number {
 }
 
 const IMAGE_FETCH_TIMEOUT_MS = 5000;
+const SUPPORTED_IMAGE_TYPE = /^image\/(png|jpeg|webp|heic|heif)\b/i;
 
 async function fetchImageAsBase64(
 	url: string,
@@ -668,12 +669,11 @@ async function fetchImageAsBase64(
 		const response = await fetch(url, {
 			signal: AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS),
 		});
-		if (!response.ok) return null;
+		const mimeType = response.headers.get("content-type") || "image/jpeg";
+		if (!response.ok || !SUPPORTED_IMAGE_TYPE.test(mimeType)) return null;
 
 		const arrayBuffer = await response.arrayBuffer();
 		const base64 = Buffer.from(arrayBuffer).toString("base64");
-
-		const mimeType = response.headers.get("content-type") || "image/jpeg";
 		return { mimeType, data: base64 };
 	} catch (e) {
 		console.error("Failed to fetch image:", e);
