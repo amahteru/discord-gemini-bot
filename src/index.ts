@@ -69,6 +69,17 @@ function extractMessageContent(
 	return { text, images };
 }
 
+function extractTargetMessage(
+	data: {
+		target_id: string;
+		resolved?: { messages?: Record<string, DiscordMessage> };
+	},
+	userObj: DiscordUser | undefined,
+) {
+	const targetMsg = data.resolved?.messages?.[data.target_id];
+	return targetMsg ? extractMessageContent(targetMsg, userObj) : null;
+}
+
 function emptyMessageResponse(): Response {
 	return Response.json({
 		type: 4,
@@ -81,20 +92,17 @@ function formatQuestion(question: string): string {
 }
 
 function getInteractionContext(interaction: {
-	channel_id?: string;
-	channel?: { id?: string };
+	channel_id: string;
 	member?: { nick?: string; user?: DiscordUser };
 	user?: DiscordUser;
 }) {
-	const channelId: string =
-		interaction.channel_id || interaction.channel?.id || "global";
 	const userObj = interaction.member?.user || interaction.user;
 	const userName: string =
 		interaction.member?.nick ||
 		userObj?.global_name ||
 		userObj?.username ||
 		"Unknown";
-	return { channelId, userObj, userName };
+	return { channelId: interaction.channel_id, userObj, userName };
 }
 
 async function startAsk(env: Env, id: string, job: AskJob) {
@@ -161,11 +169,7 @@ export default {
 				getInteractionContext(interaction);
 
 			if (commandName === "Quote & Ask") {
-				const targetId = interaction.data.target_id;
-				const messages = interaction.data.resolved?.messages;
-				const extracted =
-					messages?.[targetId] &&
-					extractMessageContent(messages[targetId], userObj);
+				const extracted = extractTargetMessage(interaction.data, userObj);
 				if (!extracted) return emptyMessageResponse();
 
 				let quotedText = extracted.text;
@@ -231,11 +235,7 @@ export default {
 						);
 					}
 				} else {
-					const targetId = interaction.data.target_id;
-					const messages = interaction.data.resolved?.messages;
-					const extracted =
-						messages?.[targetId] &&
-						extractMessageContent(messages[targetId], userObj);
+					const extracted = extractTargetMessage(interaction.data, userObj);
 					if (!extracted) return emptyMessageResponse();
 					prompt = extracted.text;
 					imageUrls = extracted.images;
@@ -321,7 +321,6 @@ export default {
 };
 
 const MAX_ASK_TIME = 120000;
-const DISCORD_REPLY_RESERVE_MS = 2000;
 const MAX_RETRIES = 2;
 const MAX_HISTORY_LENGTH = 16;
 const MAX_OUTPUT_TOKENS = 8192;
@@ -468,8 +467,7 @@ async function handleAskCommand(
 	{ prompt, token, channelId, displayMessage, imageUrls }: AskJob,
 ) {
 	const startTime = Date.now();
-	const timeLeft = () =>
-		MAX_ASK_TIME - DISCORD_REPLY_RESERVE_MS - (Date.now() - startTime);
+	const timeLeft = () => MAX_ASK_TIME - (Date.now() - startTime);
 	try {
 		const historyKey = `history_${channelId}`;
 
@@ -493,15 +491,11 @@ async function handleAskCommand(
 		let apiRes: Response;
 		let apiData: ApiData | undefined;
 		for (let attempt = 0; ; attempt++) {
-			const timeoutMs = timeLeft();
-			if (timeoutMs <= 0) {
-				throw new Error("Worker execution time limit exceeded");
-			}
 			const res = await fetch(apiRequest.url, {
 				method: "POST",
 				headers: apiRequest.headers,
 				body: requestBody,
-				signal: AbortSignal.timeout(timeoutMs),
+				signal: AbortSignal.timeout(timeLeft()),
 			});
 			apiRes = res;
 			apiData = await res.json<ApiData>().catch(() => ({
@@ -554,11 +548,7 @@ async function handleAskCommand(
 	} catch (e: unknown) {
 		console.error(e);
 		let errorMessage = "请求 AI 服务时发生网络错误。";
-		if (
-			e instanceof Error &&
-			(e.name === "TimeoutError" ||
-				e.message === "Worker execution time limit exceeded")
-		) {
+		if (e instanceof Error && e.name === "TimeoutError") {
 			errorMessage = "请求超时，请稍后再试。";
 		}
 		await sendDiscordMessage(env, token, errorMessage);
