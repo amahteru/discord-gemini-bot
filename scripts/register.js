@@ -29,6 +29,11 @@ const commands = [
 		],
 	},
 	{
+		name: "clear",
+		description: "清除机器人在本频道的记忆 (Clear memory in this channel)",
+		type: 1,
+	},
+	{
 		name: "Ask Bot",
 		type: 3,
 	},

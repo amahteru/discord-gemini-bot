@@ -192,6 +192,14 @@ export default {
 			const { channelId, userObj, userName } =
 				getInteractionContext(interaction);
 
+			if (commandName === "clear") {
+				await env.MEMORY_KV.delete(`history_${channelId}`);
+				return Response.json({
+					type: 4,
+					data: { content: "已清除本频道的记忆，最多 1 分钟后生效。" },
+				});
+			}
+
 			if (commandName === "Quote & Ask") {
 				const extracted = extractTargetMessage(interaction.data, userObj);
 				if (!extracted) return emptyMessageResponse();
