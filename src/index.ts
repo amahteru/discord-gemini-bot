@@ -7,7 +7,7 @@ import { Buffer } from "node:buffer";
 import { verifyKey } from "discord-interactions";
 import type {
 	AskJob,
-	DiscordAttachment,
+	DiscordComponent,
 	DiscordEmbed,
 	DiscordMessage,
 	DiscordUser,
@@ -52,6 +52,16 @@ function formatEmbed(embed: DiscordEmbed): string {
 		.join("\n");
 }
 
+function flattenComponents(
+	components: DiscordComponent[] = [],
+): DiscordComponent[] {
+	return components.flatMap((component) => [
+		component,
+		...flattenComponents(component.components),
+		...flattenComponents(component.accessory && [component.accessory]),
+	]);
+}
+
 function extractTargetMessage(
 	data: {
 		target_id: string;
@@ -69,23 +79,30 @@ function extractTargetMessage(
 
 	const forwarded = targetMsg.message_snapshots?.[0]?.message;
 	const embeds = [...(targetMsg.embeds ?? []), ...(forwarded?.embeds ?? [])];
+	const components = flattenComponents([
+		...(targetMsg.components ?? []),
+		...(forwarded?.components ?? []),
+	]);
 	const content = [
 		targetMsg.content || forwarded?.content,
 		...embeds.map(formatEmbed),
+		...components.map((component) => component.content),
 	]
 		.filter(Boolean)
 		.join("\n\n");
-	const attachmentImages = [
+	const media = [
 		...(targetMsg.attachments ?? []),
 		...(forwarded?.attachments ?? []),
+		...embeds.flatMap((embed) => [embed.image, embed.thumbnail]),
+		...components.flatMap((component) => [
+			component.media,
+			...(component.items ?? []).map((item) => item.media),
+		]),
 	]
-		.filter((att: DiscordAttachment) => att.content_type?.startsWith("image/"))
-		.map((att) => att.url);
-	const embedImages = embeds
-		.map((embed) => embed.image ?? embed.thumbnail)
-		.filter((image) => image && image.content_type !== "image/gif")
-		.map((image) => image?.proxy_url || image?.url || "");
-	const images = [...attachmentImages, ...embedImages];
+		.filter((item) => item !== undefined)
+		.filter((item) => (item.content_type ?? "image/").startsWith("image/"))
+		.map((item) => item.proxy_url || item.url);
+	const images = [...new Set(media)];
 
 	if (!content.trim() && images.length === 0) return null;
 
@@ -228,14 +245,9 @@ export default {
 				const extracted = extractTargetMessage(interaction.data, userObj);
 				if (!extracted) return emptyMessageResponse();
 
-				let quotedText = extracted.text;
-				if (quotedText.length > 4000) {
-					quotedText = `${quotedText.substring(0, 3995)}...`;
-				}
-
 				const quoteKey = `quote_${interaction.id}`;
 				const quoteData = JSON.stringify({
-					text: quotedText,
+					text: extracted.text,
 					images: extracted.images,
 					link: formatMessageLink(interaction),
 				});

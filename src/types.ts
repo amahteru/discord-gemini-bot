@@ -4,12 +4,7 @@ export interface DiscordUser {
 	global_name?: string;
 }
 
-export interface DiscordAttachment {
-	url: string;
-	content_type?: string;
-}
-
-interface DiscordEmbedImage {
+interface DiscordMedia {
 	url: string;
 	proxy_url?: string;
 	content_type?: string;
@@ -21,16 +16,25 @@ export interface DiscordEmbed {
 	author?: { name: string };
 	fields?: { name: string; value: string }[];
 	footer?: { text: string };
-	image?: DiscordEmbedImage;
-	thumbnail?: DiscordEmbedImage;
+	image?: DiscordMedia;
+	thumbnail?: DiscordMedia;
+}
+
+export interface DiscordComponent {
+	content?: string;
+	media?: DiscordMedia;
+	items?: { media: DiscordMedia }[];
+	accessory?: DiscordComponent;
+	components?: DiscordComponent[];
 }
 
 export interface DiscordMessage {
 	content?: string;
 	author?: DiscordUser;
 	message_snapshots?: { message: DiscordMessage }[];
-	attachments?: DiscordAttachment[];
+	attachments?: DiscordMedia[];
 	embeds?: DiscordEmbed[];
+	components?: DiscordComponent[];
 }
 
 export interface GeminiPart {
