@@ -349,7 +349,7 @@ function buildApiRequest(
 	env: Env,
 	history: GeminiHistoryItem[],
 ): { url: string; headers: Record<string, string>; body: unknown } {
-	const model = env.GEMINI_MODEL || "gemini-3.8-flash";
+	const model = env.GEMINI_MODEL || "gemini-helium";
 	const body: Record<string, unknown> = {
 		contents: history,
 		generationConfig: {

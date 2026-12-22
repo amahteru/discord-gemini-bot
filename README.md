@@ -30,7 +30,7 @@ DISCORD_TOKEN=你的Token DISCORD_APPLICATION_ID=你的ID npm run register
 | `DISCORD_APPLICATION_ID` | Discord 应用的 Application ID | 是 | - |
 | `DISCORD_PUBLIC_KEY` | Discord 应用的 Public Key | 是 | - |
 | `GEMINI_API_KEY` | Google Gemini API 密钥 | 是 | - |
-| `GEMINI_MODEL` | 使用的 Gemini 模型版本 | 否 | `gemini-3.8-flash` |
+| `GEMINI_MODEL` | 使用的 Gemini 模型版本 | 否 | `gemini-helium` |
 | `SYSTEM_PROMPT` | 机器人行为设定 (System Prompt) | 否 | - |
 
 ## 使用
