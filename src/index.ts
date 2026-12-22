@@ -134,10 +134,12 @@ async function startAsk(env: Env, id: string, job: AskJob) {
 		await env.ASK_WORKFLOW.create({ id, params: job });
 	} catch (e) {
 		console.error("Failed to start ask workflow:", e);
-		await sendDiscordMessage(
+		await sendReply(
 			env,
 			job.token,
-			"启动任务失败，请稍后再试。",
+			[job.displayMessage, "启动任务失败，请稍后再试。"]
+				.filter(Boolean)
+				.join("\n\n"),
 		).catch(console.error);
 	}
 }
@@ -589,7 +591,11 @@ async function handleAskCommand(
 		if (e instanceof Error && e.name === "TimeoutError") {
 			errorMessage = "请求超时，请稍后再试。";
 		}
-		await sendDiscordMessage(env, token, errorMessage);
+		await sendReply(
+			env,
+			token,
+			[displayMessage, errorMessage].filter(Boolean).join("\n\n"),
+		);
 	}
 }
 
