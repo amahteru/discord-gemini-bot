@@ -106,6 +106,29 @@ function emptyMessageResponse(): Response {
 	});
 }
 
+const HELP_TEXT = [
+	"**使用方法**",
+	"- `/ask`：向 AI 提问，可以附带一张图片。",
+	"- `/clear`：清除本频道的记忆，默认需要「管理消息」权限。",
+	"- `/help`：显示这份说明。",
+	"",
+	"**右键菜单**",
+	"右键（手机上长按）一条消息，选择「应用」：",
+	"- **Ask Bot**：把这条消息直接发给 AI。",
+	"- **Quote & Ask**：引用这条消息，再输入你的问题。",
+	"",
+	"同一个频道里的所有人共用一份对话记忆。",
+].join("\n");
+
+function formatMessageLink(interaction: {
+	guild_id?: string;
+	channel_id: string;
+	data: { target_id: string };
+}): string {
+	const { guild_id, channel_id, data } = interaction;
+	return `> [原消息](https://discord.com/channels/${guild_id || "@me"}/${channel_id}/${data.target_id})`;
+}
+
 function formatQuestion(question: string): string {
 	return `> **提问:** ${question.replaceAll("\n", "\n> ")}`;
 }
@@ -194,6 +217,13 @@ export default {
 				});
 			}
 
+			if (commandName === "help") {
+				return Response.json({
+					type: 4,
+					data: { content: HELP_TEXT, flags: 64 },
+				});
+			}
+
 			if (commandName === "Quote & Ask") {
 				const extracted = extractTargetMessage(interaction.data, userObj);
 				if (!extracted) return emptyMessageResponse();
@@ -207,7 +237,7 @@ export default {
 				const quoteData = JSON.stringify({
 					text: quotedText,
 					images: extracted.images,
-					link: `https://discord.com/channels/${interaction.guild_id || "@me"}/${channelId}/${interaction.data.target_id}`,
+					link: formatMessageLink(interaction),
 				});
 				ctx.waitUntil(
 					env.MEMORY_KV.put(quoteKey, quoteData, {
@@ -243,7 +273,7 @@ export default {
 			if (commandName === "ask" || commandName === "Ask Bot") {
 				let prompt = "";
 				let imageUrls: string[] = [];
-				let displayMessage: string | undefined;
+				let displayMessage: string;
 
 				if (commandName === "ask") {
 					const options = interaction.data.options;
@@ -266,6 +296,7 @@ export default {
 					if (!extracted) return emptyMessageResponse();
 					prompt = extracted.text;
 					imageUrls = extracted.images;
+					displayMessage = formatMessageLink(interaction);
 				}
 
 				const finalPrompt = `[用户 ${userName}]: ${prompt || "[图片]"}`;
@@ -300,7 +331,7 @@ export default {
 								const parsed = JSON.parse(rawQuote);
 								quotedText = parsed.text;
 								imageUrls = parsed.images;
-								displayPrefix = `> [原消息](${parsed.link})\n`;
+								displayPrefix = `${parsed.link}\n`;
 							}
 
 							const components = interaction.data.components;
@@ -476,13 +507,8 @@ function extractReply(
 	};
 }
 
-async function sendReply(
-	env: Env,
-	token: string,
-	sections: (string | undefined)[],
-) {
-	const text = sections.filter(Boolean).join("\n\n");
-	const chunks = splitMessageChunks(text, 2000);
+async function sendReply(env: Env, token: string, sections: string[]) {
+	const chunks = splitMessageChunks(sections.join("\n\n"), 2000);
 
 	await sendDiscordMessage(env, token, chunks[0]);
 	for (const chunk of chunks.slice(1)) {

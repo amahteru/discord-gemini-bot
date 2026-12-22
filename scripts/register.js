@@ -32,6 +32,12 @@ const commands = [
 		name: "clear",
 		description: "清除机器人在本频道的记忆 (Clear memory in this channel)",
 		type: 1,
+		default_member_permissions: "8192",
+	},
+	{
+		name: "help",
+		description: "查看使用说明 (Show help)",
+		type: 1,
 	},
 	{
 		name: "Ask Bot",

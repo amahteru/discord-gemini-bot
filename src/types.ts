@@ -51,7 +51,7 @@ export interface AskJob {
 	prompt: string;
 	token: string;
 	channelId: string;
-	displayMessage?: string;
+	displayMessage: string;
 	imageUrls: string[];
 }
 
