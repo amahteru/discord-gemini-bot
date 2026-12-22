@@ -7,8 +7,6 @@ import type {
 	Env,
 	GeminiHistoryItem,
 	GeminiPart,
-	OpenRouterContent,
-	OpenRouterMessage,
 } from "./types";
 
 function discordWebhookUrl(
@@ -317,13 +315,12 @@ export default {
 };
 
 const MAX_WORKER_TIME = 28000;
-// Time kept back for sending the reply (or error) to Discord.
 const DISCORD_REPLY_RESERVE_MS = 2000;
 const MAX_RETRIES = 2;
 const MAX_HISTORY_LENGTH = 16;
+const MAX_OUTPUT_TOKENS = 8192;
 
 type ApiData = {
-	choices?: { message?: { content?: string } }[];
 	candidates?: {
 		content?: { parts?: { text?: string }[] };
 		finishReason?: string;
@@ -346,7 +343,6 @@ async function loadHistory(
 	}
 }
 
-// Keeps the newest strictly alternating user/model turns, starting and ending with user.
 function sanitizeHistory(history: GeminiHistoryItem[]): GeminiHistoryItem[] {
 	const sanitized: GeminiHistoryItem[] = [];
 	let expectedRole = "user";
@@ -373,49 +369,12 @@ function sanitizeHistory(history: GeminiHistoryItem[]): GeminiHistoryItem[] {
 function buildApiRequest(
 	env: Env,
 	history: GeminiHistoryItem[],
-	isOpenRouter: boolean,
 ): { url: string; headers: Record<string, string>; body: unknown } {
-	if (isOpenRouter) {
-		const messages: OpenRouterMessage[] = [];
-		if (env.SYSTEM_PROMPT) {
-			messages.push({ role: "system", content: env.SYSTEM_PROMPT });
-		}
-		for (const h of history) {
-			const content: OpenRouterContent[] = [];
-			for (const p of h.parts) {
-				if (p.text) content.push({ type: "text", text: p.text });
-				if (p.inlineData)
-					content.push({
-						type: "image_url",
-						image_url: {
-							url: `data:${p.inlineData.mimeType};base64,${p.inlineData.data}`,
-						},
-					});
-			}
-			messages.push({
-				role: h.role === "model" ? "assistant" : h.role,
-				content,
-			});
-		}
-		return {
-			url: "https://openrouter.ai/api/v1/chat/completions",
-			headers: {
-				"Content-Type": "application/json",
-				Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
-			},
-			body: {
-				model: env.OPENROUTER_MODEL || "",
-				messages,
-				max_tokens: 1500,
-			},
-		};
-	}
-
-	const model = env.GEMINI_MODEL || "gemini-3.1-flash";
+	const model = env.GEMINI_MODEL || "gemini-3.8-flash";
 	const body: Record<string, unknown> = {
 		contents: history,
 		generationConfig: {
-			maxOutputTokens: 1500,
+			maxOutputTokens: MAX_OUTPUT_TOKENS,
 		},
 	};
 	if (env.SYSTEM_PROMPT) {
@@ -436,7 +395,6 @@ function buildApiRequest(
 function extractReply(
 	apiRes: Response,
 	apiData: ApiData | undefined,
-	isOpenRouter: boolean,
 ): { replyText: string; isError: boolean } {
 	if (!apiRes.ok) {
 		console.error("API Error:", JSON.stringify(apiData, null, 2));
@@ -448,19 +406,6 @@ function extractReply(
 		}
 		return {
 			replyText: `抱歉，AI 服务返回了错误 (${apiRes.status})，请稍后重试。`,
-			isError: true,
-		};
-	}
-
-	if (isOpenRouter) {
-		const replyText = apiData?.choices?.[0]?.message?.content || "";
-		if (replyText) return { replyText, isError: false };
-		console.error(
-			"OpenRouter API Unexpected Response:",
-			JSON.stringify(apiData, null, 2),
-		);
-		return {
-			replyText: "抱歉，AI 返回了意外的响应格式，请稍后重试。",
 			isError: true,
 		};
 	}
@@ -482,6 +427,13 @@ function extractReply(
 	if (replyText) return { replyText, isError: false };
 
 	const finishReason = apiData?.candidates?.[0]?.finishReason;
+	if (finishReason === "MAX_TOKENS") {
+		return {
+			replyText:
+				"抱歉，AI 在给出回答前就用完了输出长度上限，请简化问题或拆开提问。",
+			isError: true,
+		};
+	}
 	if (finishReason && finishReason !== "STOP") {
 		return {
 			replyText: `抱歉，内容生成被拦截。原因: ${finishReason}`,
@@ -567,9 +519,7 @@ async function handleAskCommand(
 		storedHistory.push({ role: "user", parts: userParts });
 		const history = sanitizeHistory(storedHistory);
 
-		const isOpenRouter =
-			(env.API_PROVIDER?.toUpperCase() || "OPENROUTER") === "OPENROUTER";
-		const apiRequest = buildApiRequest(env, history, isOpenRouter);
+		const apiRequest = buildApiRequest(env, history);
 		const requestBody = JSON.stringify(apiRequest.body);
 
 		let apiRes: Response;
@@ -596,7 +546,6 @@ async function handleAskCommand(
 				clearTimeout(timeoutId);
 			}
 
-			// Only 5xx is retried, and only if a retry still has a realistic time budget.
 			if (apiRes.status < 500 || attempt >= MAX_RETRIES || timeLeft() < 4000) {
 				break;
 			}
@@ -606,9 +555,8 @@ async function handleAskCommand(
 			await new Promise((resolve) => setTimeout(resolve, 1000));
 		}
 
-		const { replyText, isError } = extractReply(apiRes, apiData, isOpenRouter);
+		const { replyText, isError } = extractReply(apiRes, apiData);
 
-		// Saving history runs alongside the Discord reply instead of delaying it.
 		let saving: Promise<void> | undefined;
 		if (!isError && env.MEMORY_KV) {
 			const historyToSave = [
@@ -704,7 +652,6 @@ async function fetchImageAsBase64(
 	url: string,
 ): Promise<{ mimeType: string; data: string } | null> {
 	try {
-		// The timeout also covers downloading the body, not just the headers.
 		const response = await fetch(url, {
 			signal: AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS),
 		});

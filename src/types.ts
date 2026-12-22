@@ -30,25 +30,11 @@ export interface GeminiHistoryItem {
 	parts: GeminiPart[];
 }
 
-export interface OpenRouterContent {
-	type: string;
-	text?: string;
-	image_url?: { url: string };
-}
-
-export interface OpenRouterMessage {
-	role: string;
-	content: string | OpenRouterContent[];
-}
-
 export interface Env {
 	DISCORD_PUBLIC_KEY: string;
 	DISCORD_APPLICATION_ID: string;
 	GEMINI_API_KEY: string;
 	SYSTEM_PROMPT?: string;
 	GEMINI_MODEL?: string;
-	OPENROUTER_API_KEY?: string;
-	OPENROUTER_MODEL?: string;
-	API_PROVIDER?: string;
 	MEMORY_KV: KVNamespace;
 }
