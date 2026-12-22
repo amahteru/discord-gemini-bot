@@ -36,7 +36,7 @@ DISCORD_TOKEN=你的Token DISCORD_APPLICATION_ID=你的ID npm run register
 
 ## 使用
 
-在部署并完成 Endpoint 配置后，将机器人邀请至您的 Discord 服务器。
+在部署并完成 Endpoint 配置后，将机器人邀请至你的 Discord 服务器。
 
 - **斜杠命令**：输入 `/ask`，填写「问题」，可选附带一张「图片」。
 - **清除记忆**：输入 `/clear`，清除机器人在当前频道的对话记忆。默认只有拥有「管理消息」权限的成员可以使用，可在服务器设置的「整合」中调整。

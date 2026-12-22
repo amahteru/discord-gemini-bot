@@ -21,7 +21,7 @@ async function sendDiscordMessage(
 	token: string,
 	content: string,
 	method: "PATCH" | "POST" = "PATCH",
-) {
+): Promise<void> {
 	const suffix = method === "PATCH" ? "/messages/@original" : "";
 	const res = await fetch(
 		`https://discord.com/api/v10/webhooks/${env.DISCORD_APPLICATION_ID}/${token}${suffix}`,
@@ -154,9 +154,9 @@ function getInteractionContext(interaction: {
 	channel_id: string;
 	member?: { nick?: string; user?: DiscordUser };
 	user?: DiscordUser;
-}) {
+}): { channelId: string; userObj: DiscordUser | undefined; userName: string } {
 	const userObj = interaction.member?.user || interaction.user;
-	const userName: string =
+	const userName =
 		interaction.member?.nick ||
 		userObj?.global_name ||
 		userObj?.username ||
@@ -164,7 +164,7 @@ function getInteractionContext(interaction: {
 	return { channelId: interaction.channel_id, userObj, userName };
 }
 
-async function startAsk(env: Env, id: string, job: AskJob) {
+async function startAsk(env: Env, id: string, job: AskJob): Promise<void> {
 	try {
 		await env.ASK_WORKFLOW.create({ id, params: job });
 	} catch (e) {
@@ -172,12 +172,15 @@ async function startAsk(env: Env, id: string, job: AskJob) {
 		await sendReply(env, job.token, [
 			job.displayMessage,
 			"启动任务失败，请稍后再试。",
-		]).catch(console.error);
+		]).catch((e) => console.error("Failed to send error reply:", e));
 	}
 }
 
 export class AskWorkflow extends WorkflowEntrypoint<Env, AskJob> {
-	async run(event: Readonly<WorkflowEvent<AskJob>>, step: WorkflowStep) {
+	async run(
+		event: Readonly<WorkflowEvent<AskJob>>,
+		step: WorkflowStep,
+	): Promise<void> {
 		await step.do(
 			"ask",
 			{ retries: { limit: 0, delay: 0 }, timeout: "3 minutes" },
@@ -254,7 +257,7 @@ export default {
 				ctx.waitUntil(
 					env.MEMORY_KV.put(quoteKey, quoteData, {
 						expirationTtl: 300,
-					}).catch(console.error),
+					}).catch((e) => console.error("Failed to save quote to KV:", e)),
 				);
 
 				return Response.json({
@@ -373,7 +376,7 @@ export default {
 								env,
 								interaction.token,
 								"处理引用时发生内部错误。",
-							).catch(console.error);
+							).catch((e) => console.error("Failed to send error reply:", e));
 						}
 					})(),
 				);
@@ -386,7 +389,7 @@ export default {
 	},
 };
 
-const MAX_ASK_TIME = 120000;
+const MAX_ASK_TIME_MS = 120000;
 const MAX_RETRIES = 2;
 const MAX_HISTORY_LENGTH = 16;
 const MAX_OUTPUT_TOKENS = 8192;
@@ -408,7 +411,7 @@ async function loadHistory(
 	try {
 		return JSON.parse(historyStr);
 	} catch (e) {
-		console.error("Failed to parse history from KV", e);
+		console.error("Failed to parse history from KV:", e);
 		return [];
 	}
 }
@@ -518,7 +521,11 @@ function extractReply(
 	};
 }
 
-async function sendReply(env: Env, token: string, sections: string[]) {
+async function sendReply(
+	env: Env,
+	token: string,
+	sections: string[],
+): Promise<void> {
 	const chunks = splitMessageChunks(sections.join("\n\n"), 2000);
 
 	await sendDiscordMessage(env, token, chunks[0]);
@@ -530,9 +537,9 @@ async function sendReply(env: Env, token: string, sections: string[]) {
 async function handleAskCommand(
 	env: Env,
 	{ prompt, token, channelId, displayMessage, imageUrls }: AskJob,
-) {
+): Promise<void> {
 	const startTime = Date.now();
-	const timeLeft = () => MAX_ASK_TIME - (Date.now() - startTime);
+	const timeLeft = () => MAX_ASK_TIME_MS - (Date.now() - startTime);
 	try {
 		const historyKey = `history_${channelId}`;
 
@@ -594,7 +601,7 @@ async function handleAskCommand(
 			saving = env.MEMORY_KV.put(
 				historyKey,
 				JSON.stringify(historyToSave),
-			).catch(console.error);
+			).catch((e) => console.error("Failed to save history to KV:", e));
 
 			if (apiData?.candidates?.[0]?.finishReason === "MAX_TOKENS") {
 				sections.push("⚠️ 回答超出长度上限，后面的内容已被截断。");
@@ -606,10 +613,12 @@ async function handleAskCommand(
 				);
 			}
 		}
-		await sendReply(env, token, sections).catch(console.error);
+		await sendReply(env, token, sections).catch((e) =>
+			console.error("Failed to send reply:", e),
+		);
 		await saving;
-	} catch (e: unknown) {
-		console.error(e);
+	} catch (e) {
+		console.error("Failed to handle ask command:", e);
 		let errorMessage = "请求 AI 服务时发生网络错误。";
 		if (e instanceof Error && e.name === "TimeoutError") {
 			errorMessage = "请求超时，请稍后再试。";
