@@ -9,11 +9,28 @@ export interface DiscordAttachment {
 	content_type?: string;
 }
 
+interface DiscordEmbedImage {
+	url: string;
+	proxy_url?: string;
+	content_type?: string;
+}
+
+export interface DiscordEmbed {
+	title?: string;
+	description?: string;
+	author?: { name: string };
+	fields?: { name: string; value: string }[];
+	footer?: { text: string };
+	image?: DiscordEmbedImage;
+	thumbnail?: DiscordEmbedImage;
+}
+
 export interface DiscordMessage {
 	content?: string;
 	author?: DiscordUser;
 	message_snapshots?: { message: DiscordMessage }[];
 	attachments?: DiscordAttachment[];
+	embeds?: DiscordEmbed[];
 }
 
 export interface GeminiPart {

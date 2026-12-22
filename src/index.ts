@@ -8,6 +8,7 @@ import { verifyKey } from "discord-interactions";
 import type {
 	AskJob,
 	DiscordAttachment,
+	DiscordEmbed,
 	DiscordMessage,
 	DiscordUser,
 	Env,
@@ -27,7 +28,7 @@ async function sendDiscordMessage(
 		{
 			method,
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ content }),
+			body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
 		},
 	);
 	if (!res.ok) {
@@ -37,6 +38,18 @@ async function sendDiscordMessage(
 			await res.text(),
 		);
 	}
+}
+
+function formatEmbed(embed: DiscordEmbed): string {
+	return [
+		embed.author?.name,
+		embed.title,
+		embed.description,
+		...(embed.fields ?? []).map((field) => `${field.name}: ${field.value}`),
+		embed.footer?.text,
+	]
+		.filter(Boolean)
+		.join("\n");
 }
 
 function extractMessageContent(
@@ -49,13 +62,24 @@ function extractMessageContent(
 		"Unknown User";
 
 	const forwarded = targetMsg.message_snapshots?.[0]?.message;
-	const content = targetMsg.content || forwarded?.content || "";
-	const images = [
+	const embeds = [...(targetMsg.embeds ?? []), ...(forwarded?.embeds ?? [])];
+	const content = [
+		targetMsg.content || forwarded?.content,
+		...embeds.map(formatEmbed),
+	]
+		.filter(Boolean)
+		.join("\n\n");
+	const attachmentImages = [
 		...(targetMsg.attachments ?? []),
 		...(forwarded?.attachments ?? []),
 	]
 		.filter((att: DiscordAttachment) => att.content_type?.startsWith("image/"))
 		.map((att) => att.url);
+	const embedImages = embeds
+		.map((embed) => embed.image ?? embed.thumbnail)
+		.filter((image) => image && image.content_type !== "image/gif")
+		.map((image) => image?.proxy_url || image?.url || "");
+	const images = [...attachmentImages, ...embedImages];
 
 	if (!content.trim() && images.length === 0) return null;
 
@@ -181,6 +205,7 @@ export default {
 				const quoteData = JSON.stringify({
 					text: quotedText,
 					images: extracted.images,
+					link: `https://discord.com/channels/${interaction.guild_id || "@me"}/${channelId}/${interaction.data.target_id}`,
 				});
 				ctx.waitUntil(
 					env.MEMORY_KV.put(quoteKey, quoteData, {
@@ -244,7 +269,10 @@ export default {
 				const finalPrompt = `[用户 ${userName}]: ${prompt || "[图片]"}`;
 				const displayMessage =
 					commandName === "ask"
-						? [formatQuestion(prompt), ...imageUrls].join("\n")
+						? [
+								formatQuestion(prompt),
+								...imageUrls.map((url) => `[图片](${url})`),
+							].join("\n")
 						: undefined;
 				ctx.waitUntil(
 					startAsk(env, interaction.id, {
@@ -271,11 +299,13 @@ export default {
 						try {
 							let quotedText = "";
 							let imageUrls: string[] = [];
+							let displayPrefix = "";
 							const rawQuote = await env.MEMORY_KV.get(quoteKey);
 							if (rawQuote) {
 								const parsed = JSON.parse(rawQuote);
 								quotedText = parsed.text;
 								imageUrls = parsed.images;
+								displayPrefix = `> [原消息](${parsed.link})\n`;
 							} else {
 								quotedText = "(无法获取引用的消息，可能已过期)";
 							}
@@ -298,7 +328,7 @@ export default {
 								prompt: finalPrompt,
 								token: interaction.token,
 								channelId,
-								displayMessage: formatQuestion(question),
+								displayMessage: displayPrefix + formatQuestion(question),
 								imageUrls,
 							});
 						} catch (e) {
