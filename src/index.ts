@@ -476,9 +476,8 @@ function extractReply(
 			.filter((part: GeminiPart) => !part.thought)
 			.map((part: GeminiPart) => part.text || "")
 			.join("")
-			.replace(/<think>[\s\S]*?<\/think>\n*/gi, "")
-			.replace(/\$\\rightarrow\$|\\rightarrow/g, "->")
-			.replace(/\$\\Rightarrow\$|\\Rightarrow/g, "=>")
+			.replace(/\$\\rightarrow\$/g, "->")
+			.replace(/\$\\Rightarrow\$/g, "=>")
 			.trim();
 	}
 	if (replyText) return { replyText, isError: false };
