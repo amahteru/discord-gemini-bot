@@ -594,7 +594,7 @@ async function handleAskCommand(
 				);
 			}
 		}
-		await sendReply(env, token, sections);
+		await sendReply(env, token, sections).catch(console.error);
 		await saving;
 	} catch (e: unknown) {
 		console.error(e);
