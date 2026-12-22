@@ -9,12 +9,28 @@ import type {
 	GeminiPart,
 } from "./types";
 
-function discordWebhookUrl(
-	appId: string,
+async function sendDiscordMessage(
+	env: Env,
 	token: string,
-	suffix = "/messages/@original",
+	content: string,
+	method: "PATCH" | "POST" = "PATCH",
 ) {
-	return `https://discord.com/api/v10/webhooks/${appId}/${token}${suffix}`;
+	const suffix = method === "PATCH" ? "/messages/@original" : "";
+	const res = await fetch(
+		`https://discord.com/api/v10/webhooks/${env.DISCORD_APPLICATION_ID}/${token}${suffix}`,
+		{
+			method,
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ content }),
+		},
+	);
+	if (!res.ok) {
+		console.error(
+			`Failed to send Discord message (${method}):`,
+			res.status,
+			await res.text(),
+		);
+	}
 }
 
 function extractMessageContent(
@@ -26,17 +42,10 @@ function extractMessageContent(
 		targetMsg.author?.username ||
 		"Unknown User";
 
-	let content = targetMsg.content || "";
-	if (
-		!content &&
-		targetMsg.message_snapshots &&
-		targetMsg.message_snapshots.length > 0
-	) {
-		const snapshotMessage = targetMsg.message_snapshots[0].message;
-		if (snapshotMessage?.content) {
-			content = snapshotMessage.content;
-		}
-	}
+	const content =
+		targetMsg.content ||
+		targetMsg.message_snapshots?.[0]?.message?.content ||
+		"";
 
 	let text: string;
 	if (userObj?.id && targetMsg.author?.id === userObj.id) {
@@ -45,14 +54,9 @@ function extractMessageContent(
 		text = `(引用了 ${targetAuthor} 的消息: "${content}")`;
 	}
 
-	const images: string[] = [];
-	if (targetMsg.attachments && targetMsg.attachments.length > 0) {
-		targetMsg.attachments.forEach((att: DiscordAttachment) => {
-			if (att.content_type?.startsWith("image/")) {
-				images.push(att.url);
-			}
-		});
-	}
+	const images = (targetMsg.attachments ?? [])
+		.filter((att: DiscordAttachment) => att.content_type?.startsWith("image/"))
+		.map((att) => att.url);
 
 	return { text, images };
 }
@@ -276,17 +280,11 @@ export default {
 							);
 						} catch (e) {
 							console.error("Error in modal submit processing:", e);
-							const errorUrl = discordWebhookUrl(
-								env.DISCORD_APPLICATION_ID,
+							await sendDiscordMessage(
+								env,
 								interaction.token,
-							);
-							await fetch(errorUrl, {
-								method: "PATCH",
-								headers: { "Content-Type": "application/json" },
-								body: JSON.stringify({
-									content: "处理引用时发生内部错误。",
-								}),
-							}).catch(console.error);
+								"处理引用时发生内部错误。",
+							).catch(console.error);
 						}
 					})(),
 				);
@@ -402,10 +400,8 @@ function extractReply(
 			.map((part: GeminiPart) => part.text || "")
 			.join("")
 			.replace(/<think>[\s\S]*?<\/think>\n*/gi, "")
-			.replace(/\$\\rightarrow\$/g, "->")
-			.replace(/\\rightarrow/g, "->")
-			.replace(/\$\\Rightarrow\$/g, "=>")
-			.replace(/\\Rightarrow/g, "=>")
+			.replace(/\$\\rightarrow\$|\\rightarrow/g, "->")
+			.replace(/\$\\Rightarrow\$|\\Rightarrow/g, "=>")
 			.trim();
 	}
 	if (replyText) return { replyText, isError: false };
@@ -437,40 +433,9 @@ function extractReply(
 async function sendReply(env: Env, token: string, text: string) {
 	const chunks = splitMessageChunks(text, 2000);
 
-	const patchRes = await fetch(
-		discordWebhookUrl(env.DISCORD_APPLICATION_ID, token),
-		{
-			method: "PATCH",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				content: chunks[0],
-			}),
-		},
-	);
-	if (!patchRes.ok) {
-		console.error(
-			"Failed to update Discord message:",
-			patchRes.status,
-			await patchRes.text(),
-		);
-	}
-
-	const followUpUrl = discordWebhookUrl(env.DISCORD_APPLICATION_ID, token, "");
-	for (let i = 1; i < chunks.length; i++) {
-		const postRes = await fetch(followUpUrl, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				content: chunks[i],
-			}),
-		});
-		if (!postRes.ok) {
-			console.error(
-				`Failed to send follow-up message ${i}:`,
-				postRes.status,
-				await postRes.text(),
-			);
-		}
+	await sendDiscordMessage(env, token, chunks[0]);
+	for (const chunk of chunks.slice(1)) {
+		await sendDiscordMessage(env, token, chunk, "POST");
 	}
 }
 
@@ -512,22 +477,16 @@ async function handleAskCommand(
 			if (timeoutMs <= 0) {
 				throw new Error("Worker execution time limit exceeded");
 			}
-			const controller = new AbortController();
-			const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-			try {
-				apiRes = await fetch(apiRequest.url, {
-					method: "POST",
-					headers: apiRequest.headers,
-					body: requestBody,
-					signal: controller.signal,
-				});
-				const res = apiRes;
-				apiData = await res.json<ApiData>().catch(() => ({
-					error: { message: `Invalid JSON response: ${res.statusText}` },
-				}));
-			} finally {
-				clearTimeout(timeoutId);
-			}
+			const res = await fetch(apiRequest.url, {
+				method: "POST",
+				headers: apiRequest.headers,
+				body: requestBody,
+				signal: AbortSignal.timeout(timeoutMs),
+			});
+			apiRes = res;
+			apiData = await res.json<ApiData>().catch(() => ({
+				error: { message: `Invalid JSON response: ${res.statusText}` },
+			}));
 
 			if (apiRes.status < 500 || attempt >= MAX_RETRIES || timeLeft() < 4000) {
 				break;
@@ -566,26 +525,12 @@ async function handleAskCommand(
 		let errorMessage = "请求 AI 服务时发生网络错误。";
 		if (
 			e instanceof Error &&
-			(e.name === "AbortError" ||
+			(e.name === "TimeoutError" ||
 				e.message === "Worker execution time limit exceeded")
 		) {
 			errorMessage = "请求超时，请稍后再试。";
 		}
-		const errorUrl = discordWebhookUrl(env.DISCORD_APPLICATION_ID, token);
-		const patchRes = await fetch(errorUrl, {
-			method: "PATCH",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				content: errorMessage,
-			}),
-		});
-		if (!patchRes.ok) {
-			console.error(
-				"Failed to send error message to Discord:",
-				patchRes.status,
-				await patchRes.text(),
-			);
-		}
+		await sendDiscordMessage(env, token, errorMessage);
 	}
 }
 
