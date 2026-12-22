@@ -32,6 +32,11 @@ async function sendDiscordMessage(
 			body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
 		},
 	);
+	if (res.status === 429) {
+		const retryAfterMs = Number(res.headers.get("retry-after")) * 1000;
+		await new Promise((resolve) => setTimeout(resolve, retryAfterMs));
+		return sendDiscordMessage(env, token, content, method);
+	}
 	if (!res.ok) {
 		console.error(
 			`Failed to send Discord message (${method}):`,
@@ -189,7 +194,7 @@ function openQuoteModal(
 	});
 	ctx.waitUntil(
 		env.MEMORY_KV.put(quoteKey, quoteData, {
-			expirationTtl: 300,
+			expirationTtl: 86400,
 		}).catch((e) => console.error("Failed to save quote to KV:", e)),
 	);
 
@@ -447,7 +452,8 @@ function extractReply(
 		.trim();
 	if (replyText) return { replyText, isError: false };
 
-	const finishReason = candidate?.finishReason;
+	const finishReason =
+		candidate?.finishReason ?? apiData.promptFeedback?.blockReason;
 	if (finishReason === "MAX_TOKENS") {
 		return {
 			replyText:
@@ -539,17 +545,18 @@ async function handleAskCommand(
 		];
 		let saving: Promise<void> | undefined;
 		if (!isError) {
-			const historyToSave = [
-				...history,
-				{ role: "model", parts: [{ text: replyText }] },
-			].map((h) => ({
-				...h,
-				parts: h.parts.filter((p) => !p.inlineData),
-			}));
-			saving = env.MEMORY_KV.put(
-				historyKey,
-				JSON.stringify(historyToSave),
-			).catch((e) => console.error("Failed to save history to KV:", e));
+			saving = loadHistory(env, historyKey)
+				.then((latest) =>
+					env.MEMORY_KV.put(
+						historyKey,
+						JSON.stringify([
+							...latest,
+							{ role: "user", parts: [{ text: prompt }] },
+							{ role: "model", parts: [{ text: replyText }] },
+						]),
+					),
+				)
+				.catch((e) => console.error("Failed to save history to KV:", e));
 
 			if (apiData.candidates?.[0]?.finishReason === "MAX_TOKENS") {
 				sections.push("⚠️ 回答超出长度上限，后面的内容已被截断。");

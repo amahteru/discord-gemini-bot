@@ -77,6 +77,7 @@ export interface GeminiResponse {
 		content?: { parts?: GeminiPart[] };
 		finishReason?: string;
 	}[];
+	promptFeedback?: { blockReason?: string };
 	error?: { message?: string };
 }
 
