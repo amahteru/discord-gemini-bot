@@ -131,17 +131,15 @@ export default {
 				}
 
 				const quoteKey = `quote_${interaction.id}`;
-				if (env.MEMORY_KV) {
-					const quoteData = JSON.stringify({
-						text: quotedText,
-						images: quotedImages,
-					});
-					ctx.waitUntil(
-						env.MEMORY_KV.put(quoteKey, quoteData, {
-							expirationTtl: 300,
-						}).catch(console.error),
-					);
-				}
+				const quoteData = JSON.stringify({
+					text: quotedText,
+					images: quotedImages,
+				});
+				ctx.waitUntil(
+					env.MEMORY_KV.put(quoteKey, quoteData, {
+						expirationTtl: 300,
+					}).catch(console.error),
+				);
 
 				return Response.json({
 					type: 9,
@@ -189,7 +187,7 @@ export default {
 							interaction.data.resolved.attachments[attachmentId].url,
 						);
 					}
-				} else if (commandName === "Ask Bot") {
+				} else {
 					const targetId = interaction.data.target_id;
 					const messages = interaction.data.resolved?.messages;
 					if (messages?.[targetId]) {
@@ -206,12 +204,7 @@ export default {
 					const finalPrompt = `[用户 ${userName}]: ${prompt || "[图片]"}`;
 					let displayMessage: string | undefined;
 					if (commandName === "ask") {
-						const parts: string[] = [];
-						if (prompt) {
-							parts.push(`> **提问:** ${prompt}`);
-						}
-						parts.push(...imageUrls);
-						displayMessage = parts.join("\n");
+						displayMessage = [`> **提问:** ${prompt}`, ...imageUrls].join("\n");
 					}
 					ctx.waitUntil(
 						handleAskCommand(
@@ -249,21 +242,13 @@ export default {
 						try {
 							let quotedText = "";
 							let imageUrls: string[] = [];
-							if (env.MEMORY_KV) {
-								const rawQuote = await env.MEMORY_KV.get(quoteKey);
-								if (rawQuote) {
-									try {
-										const parsed = JSON.parse(rawQuote);
-										quotedText = parsed.text;
-										imageUrls = parsed.images || [];
-									} catch (_e) {
-										quotedText = rawQuote;
-									}
-								} else {
-									quotedText = "(无法获取引用的消息，可能已过期)";
-								}
+							const rawQuote = await env.MEMORY_KV.get(quoteKey);
+							if (rawQuote) {
+								const parsed = JSON.parse(rawQuote);
+								quotedText = parsed.text;
+								imageUrls = parsed.images;
 							} else {
-								quotedText = "(KV 存储未配置，无法获取引用的消息)";
+								quotedText = "(无法获取引用的消息，可能已过期)";
 							}
 
 							const components = interaction.data.components;
@@ -332,7 +317,6 @@ async function loadHistory(
 	env: Env,
 	historyKey: string,
 ): Promise<GeminiHistoryItem[]> {
-	if (!env.MEMORY_KV) return [];
 	const historyStr = await env.MEMORY_KV.get(historyKey);
 	if (!historyStr) return [];
 	try {
@@ -354,7 +338,7 @@ function sanitizeHistory(history: GeminiHistoryItem[]): GeminiHistoryItem[] {
 		const h = history[i];
 		if (
 			h?.role === expectedRole &&
-			h.parts?.some((p: GeminiPart) => p.text?.trim() || p.inlineData)
+			h.parts?.some((p: GeminiPart) => p.text?.trim())
 		) {
 			sanitized.unshift(h);
 			expectedRole = expectedRole === "user" ? "model" : "user";
@@ -459,7 +443,7 @@ async function sendReply(env: Env, token: string, text: string) {
 			method: "PATCH",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
-				content: chunks[0] || "No content generated.",
+				content: chunks[0],
 			}),
 		},
 	);
@@ -502,7 +486,6 @@ async function handleAskCommand(
 	const timeLeft = () =>
 		MAX_WORKER_TIME - DISCORD_REPLY_RESERVE_MS - (Date.now() - startTime);
 	try {
-		const safePrompt = prompt && prompt.trim() !== "" ? prompt : "你好";
 		const historyKey = `history_${channelId}`;
 
 		const [storedHistory, images] = await Promise.all([
@@ -510,7 +493,7 @@ async function handleAskCommand(
 			Promise.all(imageUrls.map(fetchImageAsBase64)),
 		]);
 
-		const userParts: GeminiPart[] = [{ text: safePrompt }];
+		const userParts: GeminiPart[] = [{ text: prompt }];
 		for (const imageData of images) {
 			if (imageData) {
 				userParts.push({ inlineData: imageData });
@@ -558,7 +541,7 @@ async function handleAskCommand(
 		const { replyText, isError } = extractReply(apiRes, apiData);
 
 		let saving: Promise<void> | undefined;
-		if (!isError && env.MEMORY_KV) {
+		if (!isError) {
 			const historyToSave = [
 				...history,
 				{ role: "model", parts: [{ text: replyText }] },
