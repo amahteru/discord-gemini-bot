@@ -52,10 +52,16 @@ function formatEmbed(embed: DiscordEmbed): string {
 		.join("\n");
 }
 
-function extractMessageContent(
-	targetMsg: DiscordMessage,
+function extractTargetMessage(
+	data: {
+		target_id: string;
+		resolved?: { messages?: Record<string, DiscordMessage> };
+	},
 	userObj: DiscordUser | undefined,
 ): { text: string; images: string[] } | null {
+	const targetMsg = data.resolved?.messages?.[data.target_id];
+	if (!targetMsg) return null;
+
 	const targetAuthor =
 		targetMsg.author?.global_name ||
 		targetMsg.author?.username ||
@@ -93,17 +99,6 @@ function extractMessageContent(
 	return { text, images };
 }
 
-function extractTargetMessage(
-	data: {
-		target_id: string;
-		resolved?: { messages?: Record<string, DiscordMessage> };
-	},
-	userObj: DiscordUser | undefined,
-) {
-	const targetMsg = data.resolved?.messages?.[data.target_id];
-	return targetMsg ? extractMessageContent(targetMsg, userObj) : null;
-}
-
 function emptyMessageResponse(): Response {
 	return Response.json({
 		type: 4,
@@ -134,13 +129,10 @@ async function startAsk(env: Env, id: string, job: AskJob) {
 		await env.ASK_WORKFLOW.create({ id, params: job });
 	} catch (e) {
 		console.error("Failed to start ask workflow:", e);
-		await sendReply(
-			env,
-			job.token,
-			[job.displayMessage, "启动任务失败，请稍后再试。"]
-				.filter(Boolean)
-				.join("\n\n"),
-		).catch(console.error);
+		await sendReply(env, job.token, [
+			job.displayMessage,
+			"启动任务失败，请稍后再试。",
+		]).catch(console.error);
 	}
 }
 
@@ -251,6 +243,7 @@ export default {
 			if (commandName === "ask" || commandName === "Ask Bot") {
 				let prompt = "";
 				let imageUrls: string[] = [];
+				let displayMessage: string | undefined;
 
 				if (commandName === "ask") {
 					const options = interaction.data.options;
@@ -261,14 +254,13 @@ export default {
 					const attachmentId = options?.find(
 						(opt: { name: string; value: string }) => opt.name === "图片",
 					)?.value;
-					if (
-						attachmentId &&
-						interaction.data.resolved?.attachments?.[attachmentId]
-					) {
-						imageUrls.push(
-							interaction.data.resolved.attachments[attachmentId].url,
-						);
-					}
+					const attachment =
+						interaction.data.resolved?.attachments?.[attachmentId];
+					if (attachment) imageUrls.push(attachment.url);
+					displayMessage = [
+						formatQuestion(prompt),
+						...imageUrls.map((url) => `[图片](${url})`),
+					].join("\n");
 				} else {
 					const extracted = extractTargetMessage(interaction.data, userObj);
 					if (!extracted) return emptyMessageResponse();
@@ -277,13 +269,6 @@ export default {
 				}
 
 				const finalPrompt = `[用户 ${userName}]: ${prompt || "[图片]"}`;
-				const displayMessage =
-					commandName === "ask"
-						? [
-								formatQuestion(prompt),
-								...imageUrls.map((url) => `[图片](${url})`),
-							].join("\n")
-						: undefined;
 				ctx.waitUntil(
 					startAsk(env, interaction.id, {
 						prompt: finalPrompt,
@@ -307,7 +292,7 @@ export default {
 				ctx.waitUntil(
 					(async () => {
 						try {
-							let quotedText = "";
+							let quotedText = "(无法获取引用的消息，可能已过期)";
 							let imageUrls: string[] = [];
 							let displayPrefix = "";
 							const rawQuote = await env.MEMORY_KV.get(quoteKey);
@@ -316,8 +301,6 @@ export default {
 								quotedText = parsed.text;
 								imageUrls = parsed.images;
 								displayPrefix = `> [原消息](${parsed.link})\n`;
-							} else {
-								quotedText = "(无法获取引用的消息，可能已过期)";
 							}
 
 							const components = interaction.data.components;
@@ -493,7 +476,12 @@ function extractReply(
 	};
 }
 
-async function sendReply(env: Env, token: string, text: string) {
+async function sendReply(
+	env: Env,
+	token: string,
+	sections: (string | undefined)[],
+) {
+	const text = sections.filter(Boolean).join("\n\n");
 	const chunks = splitMessageChunks(text, 2000);
 
 	await sendDiscordMessage(env, token, chunks[0]);
@@ -553,6 +541,10 @@ async function handleAskCommand(
 
 		const { replyText, isError } = extractReply(apiRes, apiData);
 
+		const sections = [
+			displayMessage,
+			findOpenFence(replyText) ? `${replyText}\n\`\`\`` : replyText,
+		];
 		let saving: Promise<void> | undefined;
 		if (!isError) {
 			const historyToSave = [
@@ -566,13 +558,7 @@ async function handleAskCommand(
 				historyKey,
 				JSON.stringify(historyToSave),
 			).catch(console.error);
-		}
 
-		const sections = [
-			displayMessage,
-			findOpenFence(replyText) ? `${replyText}\n\`\`\`` : replyText,
-		];
-		if (!isError) {
 			if (apiData?.candidates?.[0]?.finishReason === "MAX_TOKENS") {
 				sections.push("⚠️ 回答超出长度上限，后面的内容已被截断。");
 			}
@@ -583,7 +569,7 @@ async function handleAskCommand(
 				);
 			}
 		}
-		await sendReply(env, token, sections.filter(Boolean).join("\n\n"));
+		await sendReply(env, token, sections);
 		await saving;
 	} catch (e: unknown) {
 		console.error(e);
@@ -591,11 +577,7 @@ async function handleAskCommand(
 		if (e instanceof Error && e.name === "TimeoutError") {
 			errorMessage = "请求超时，请稍后再试。";
 		}
-		await sendReply(
-			env,
-			token,
-			[displayMessage, errorMessage].filter(Boolean).join("\n\n"),
-		);
+		await sendReply(env, token, [displayMessage, errorMessage]);
 	}
 }
 
@@ -644,7 +626,7 @@ function findSafeBreakPoint(text: string, maxLength: number): number {
 	}
 
 	let breakIndex = candidate.lastIndexOf("\n");
-	if (breakIndex === -1 || breakIndex < maxLength * 0.5) {
+	if (breakIndex < maxLength * 0.5) {
 		breakIndex = maxLength;
 	}
 
