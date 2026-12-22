@@ -274,12 +274,15 @@ async function submitQuote(
 		let quotedText = "(无法获取引用的消息，可能已过期)";
 		let imageUrls: string[] = [];
 		let displayPrefix = "";
-		const rawQuote = await env.MEMORY_KV.get(quoteKey);
-		if (rawQuote) {
-			const parsed = JSON.parse(rawQuote);
-			quotedText = parsed.text;
-			imageUrls = parsed.images;
-			displayPrefix = `${parsed.link}\n`;
+		const quote = await env.MEMORY_KV.get<{
+			text: string;
+			images: string[];
+			link: string;
+		}>(quoteKey, "json");
+		if (quote) {
+			quotedText = quote.text;
+			imageUrls = quote.images;
+			displayPrefix = `${quote.link}\n`;
 		}
 
 		const question =
@@ -309,10 +312,8 @@ export class AskWorkflow extends WorkflowEntrypoint<Env, AskJob> {
 		event: Readonly<WorkflowEvent<AskJob>>,
 		step: WorkflowStep,
 	): Promise<void> {
-		await step.do(
-			"ask",
-			{ retries: { limit: 0, delay: 0 } },
-			() => handleAskCommand(this.env, event.payload),
+		await step.do("ask", { retries: { limit: 0, delay: 0 } }, () =>
+			handleAskCommand(this.env, event.payload),
 		);
 	}
 }
