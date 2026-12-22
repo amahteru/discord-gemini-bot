@@ -1,6 +1,6 @@
 export interface DiscordUser {
-	id?: string;
-	username?: string;
+	id: string;
+	username: string;
 	global_name?: string;
 }
 
@@ -30,8 +30,8 @@ export interface DiscordComponent {
 
 export interface DiscordMessage {
 	content?: string;
-	author?: DiscordUser;
-	message_snapshots?: { message: DiscordMessage }[];
+	author: DiscordUser;
+	message_snapshots?: { message: Omit<DiscordMessage, "author"> }[];
 	attachments?: DiscordMedia[];
 	embeds?: DiscordEmbed[];
 	components?: DiscordComponent[];
@@ -43,7 +43,7 @@ export interface Interaction {
 	token: string;
 	guild_id?: string;
 	channel_id: string;
-	member?: { nick?: string; user?: DiscordUser };
+	member?: { nick?: string; user: DiscordUser };
 	user?: DiscordUser;
 	data: {
 		name?: string;

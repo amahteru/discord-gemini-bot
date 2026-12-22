@@ -65,16 +65,14 @@ function flattenComponents(
 
 function extractTargetMessage(
 	data: Interaction["data"],
-	userObj: DiscordUser | undefined,
+	userObj: DiscordUser,
 ): { text: string; images: string[] } | null {
 	const targetMsg =
 		data.target_id && data.resolved?.messages?.[data.target_id];
 	if (!targetMsg) return null;
 
 	const targetAuthor =
-		targetMsg.author?.global_name ||
-		targetMsg.author?.username ||
-		"Unknown User";
+		targetMsg.author.global_name || targetMsg.author.username;
 
 	const forwarded = targetMsg.message_snapshots?.[0]?.message;
 	const embeds = [...(targetMsg.embeds ?? []), ...(forwarded?.embeds ?? [])];
@@ -106,7 +104,7 @@ function extractTargetMessage(
 	if (!content.trim() && images.length === 0) return null;
 
 	let text: string;
-	if (userObj?.id && targetMsg.author?.id === userObj.id) {
+	if (targetMsg.author.id === userObj.id) {
 		text = content;
 	} else {
 		text = `(引用了 ${targetAuthor} 的消息: "${content}")`;
@@ -153,15 +151,12 @@ function formatQuestion(question: string): string {
 
 function getInteractionContext(interaction: Interaction): {
 	channelId: string;
-	userObj: DiscordUser | undefined;
+	userObj: DiscordUser;
 	userName: string;
 } {
-	const userObj = interaction.member?.user || interaction.user;
+	const userObj = (interaction.member?.user ?? interaction.user) as DiscordUser;
 	const userName =
-		interaction.member?.nick ||
-		userObj?.global_name ||
-		userObj?.username ||
-		"Unknown";
+		interaction.member?.nick || userObj.global_name || userObj.username;
 	return { channelId: interaction.channel_id, userObj, userName };
 }
 
@@ -311,7 +306,7 @@ export class AskWorkflow extends WorkflowEntrypoint<Env, AskJob> {
 	): Promise<void> {
 		await step.do(
 			"ask",
-			{ retries: { limit: 0, delay: 0 }, timeout: "3 minutes" },
+			{ retries: { limit: 0, delay: 0 } },
 			() => handleAskCommand(this.env, event.payload),
 		);
 	}
@@ -323,17 +318,9 @@ export default {
 		env: Env,
 		ctx: ExecutionContext,
 	): Promise<Response> {
-		if (request.method !== "POST") {
-			return new Response("Method Not Allowed", { status: 405 });
-		}
-
-		const signature = request.headers.get("x-signature-ed25519");
-		const timestamp = request.headers.get("x-signature-timestamp");
+		const signature = request.headers.get("x-signature-ed25519") ?? "";
+		const timestamp = request.headers.get("x-signature-timestamp") ?? "";
 		const body = await request.text();
-
-		if (!signature || !timestamp || !env.DISCORD_PUBLIC_KEY) {
-			return new Response("Missing headers or configuration", { status: 401 });
-		}
 
 		const isValidRequest = await verifyKey(
 			body,
@@ -388,44 +375,18 @@ export default {
 
 const MAX_ASK_TIME_MS = 120000;
 const MAX_RETRIES = 2;
-const MAX_HISTORY_LENGTH = 16;
+const MAX_HISTORY_ROUNDS = 7;
 const MAX_OUTPUT_TOKENS = 8192;
 
 async function loadHistory(
 	env: Env,
 	historyKey: string,
 ): Promise<GeminiHistoryItem[]> {
-	const historyStr = await env.MEMORY_KV.get(historyKey);
-	if (!historyStr) return [];
-	try {
-		return JSON.parse(historyStr);
-	} catch (e) {
-		console.error("Failed to parse history from KV:", e);
-		return [];
-	}
-}
-
-function sanitizeHistory(history: GeminiHistoryItem[]): GeminiHistoryItem[] {
-	const sanitized: GeminiHistoryItem[] = [];
-	let expectedRole = "user";
-	for (
-		let i = history.length - 1;
-		i >= 0 && sanitized.length < MAX_HISTORY_LENGTH;
-		i--
-	) {
-		const h = history[i];
-		if (
-			h?.role === expectedRole &&
-			h.parts?.some((p) => p.text?.trim())
-		) {
-			sanitized.unshift(h);
-			expectedRole = expectedRole === "user" ? "model" : "user";
-		}
-	}
-	if (sanitized.length > 0 && sanitized[0].role !== "user") {
-		sanitized.shift();
-	}
-	return sanitized;
+	const history = await env.MEMORY_KV.get<GeminiHistoryItem[]>(
+		historyKey,
+		"json",
+	);
+	return (history ?? []).slice(-MAX_HISTORY_ROUNDS * 2);
 }
 
 function buildApiRequest(
@@ -479,7 +440,7 @@ function extractReply(
 	const candidate = apiData.candidates?.[0];
 	const replyText = (candidate?.content?.parts ?? [])
 		.filter((part) => !part.thought)
-		.map((part) => part.text || "")
+		.map((part) => part.text)
 		.join("")
 		.replace(/\$\\rightarrow\$/g, "->")
 		.replace(/\$\\Rightarrow\$/g, "=>")
@@ -543,8 +504,7 @@ async function handleAskCommand(
 				userParts.push({ inlineData: imageData });
 			}
 		}
-		storedHistory.push({ role: "user", parts: userParts });
-		const history = sanitizeHistory(storedHistory);
+		const history = [...storedHistory, { role: "user", parts: userParts }];
 
 		const apiRequest = buildApiRequest(env, history);
 		const requestBody = JSON.stringify(apiRequest.body);
