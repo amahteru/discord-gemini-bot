@@ -72,8 +72,7 @@ function extractTargetMessage(
 	data: Interaction["data"],
 	userObj: DiscordUser,
 ): { text: string; images: string[] } | null {
-	const targetMsg =
-		data.target_id && data.resolved?.messages?.[data.target_id];
+	const targetMsg = data.target_id && data.resolved?.messages?.[data.target_id];
 	if (!targetMsg) return null;
 
 	const targetAuthor =
@@ -460,8 +459,7 @@ function extractReply(
 		candidate?.finishReason ?? apiData.promptFeedback?.blockReason;
 	if (finishReason === "MAX_TOKENS") {
 		return {
-			replyText:
-				"AI 还没给出回答就达到了输出长度上限，请简化问题或拆开提问",
+			replyText: "AI 还没给出回答就达到了输出长度上限，请简化问题或拆开提问",
 			isError: true,
 		};
 	}
@@ -573,9 +571,7 @@ async function handleAskCommand(
 			}
 			const failedImages = images.filter((image) => !image).length;
 			if (failedImages > 0) {
-				sections.push(
-					`有 ${failedImages} 张图片无法读取，AI 没有看到这些图片`,
-				);
+				sections.push(`有 ${failedImages} 张图片无法读取，AI 没有看到这些图片`);
 			}
 		}
 		await sendReply(env, token, sections).catch((e) =>

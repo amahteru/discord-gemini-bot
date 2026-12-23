@@ -1,5 +1,4 @@
-const TOKEN = process.env.DISCORD_TOKEN;
-const APP_ID = process.env.DISCORD_APPLICATION_ID;
+const { DISCORD_TOKEN: TOKEN, DISCORD_APPLICATION_ID: APP_ID } = process.env;
 
 if (!TOKEN || !APP_ID) {
 	console.error(
@@ -61,9 +60,7 @@ async function registerCommands() {
 	});
 
 	if (response.ok) {
-		console.log(
-			"斜杠命令注册成功 (Successfully registered slash commands)",
-		);
+		console.log("斜杠命令注册成功 (Successfully registered slash commands)");
 	} else {
 		console.error(
 			"斜杠命令注册失败 (Failed to register slash commands)",
