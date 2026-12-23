@@ -5,6 +5,9 @@ compatibility_flags = ["nodejs_compat"]
 preview_urls = false
 keep_vars = true
 
+[observability]
+enabled = true
+
 [[kv_namespaces]]
 binding = "MEMORY_KV"
 id = "737bf94be9d04ba3ae101ea3436ece8c"

@@ -194,7 +194,7 @@ function openQuoteModal(
 	});
 	ctx.waitUntil(
 		env.MEMORY_KV.put(quoteKey, quoteData, {
-			expirationTtl: 86400,
+			expirationTtl: QUOTE_TTL_SECONDS,
 		}).catch((e) => console.error("Failed to save quote to KV:", e)),
 	);
 
@@ -379,10 +379,15 @@ export default {
 	},
 };
 
-const MAX_ASK_TIME_MS = 120000;
+const MAX_ASK_TIME_MS = 540000;
 const MAX_RETRIES = 2;
-const MAX_HISTORY_ROUNDS = 7;
+const RETRY_DELAY_MS = 5000;
+const MIN_RETRY_TIME_MS = 10000;
+const IMAGE_FETCH_TIMEOUT_MS = 15000;
+const MAX_HISTORY_ROUNDS = 10;
 const MAX_OUTPUT_TOKENS = 8192;
+const MAX_MESSAGE_LENGTH = 2000;
+const QUOTE_TTL_SECONDS = 86400;
 
 async function loadHistory(
 	env: Env,
@@ -483,7 +488,7 @@ async function sendReply(
 	token: string,
 	sections: string[],
 ): Promise<void> {
-	const chunks = splitMessageChunks(sections.join("\n\n"), 2000);
+	const chunks = splitMessageChunks(sections.join("\n\n"), MAX_MESSAGE_LENGTH);
 
 	await sendDiscordMessage(env, token, chunks[0]);
 	for (const chunk of chunks.slice(1)) {
@@ -529,13 +534,17 @@ async function handleAskCommand(
 				error: { message: `Invalid JSON response: ${apiRes.statusText}` },
 			}));
 
-			if (apiRes.status < 500 || attempt >= MAX_RETRIES || timeLeft() < 4000) {
+			if (
+				apiRes.status < 500 ||
+				attempt >= MAX_RETRIES ||
+				timeLeft() < MIN_RETRY_TIME_MS
+			) {
 				break;
 			}
 			console.warn(
 				`API returned error status ${apiRes.status}, retrying ${attempt + 1}/${MAX_RETRIES}...`,
 			);
-			await new Promise((resolve) => setTimeout(resolve, 1000));
+			await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
 		}
 
 		const { replyText, isError } = extractReply(apiRes, apiData);
@@ -635,7 +644,6 @@ function findSafeBreakPoint(text: string, maxLength: number): number {
 	return breakIndex;
 }
 
-const IMAGE_FETCH_TIMEOUT_MS = 5000;
 const SUPPORTED_IMAGE_TYPE = /^image\/(png|jpeg|webp|heic|heif)\b/i;
 
 async function fetchImageAsBase64(
