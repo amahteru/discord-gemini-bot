@@ -201,7 +201,7 @@ function openQuoteModal(
 		type: 9,
 		data: {
 			title: "引用并提问",
-			custom_id: QUOTE_MODAL_PREFIX + quoteKey,
+			custom_id: `${QUOTE_MODAL_PREFIX}${quoteKey}`,
 			components: [
 				{
 					type: 1,
@@ -234,7 +234,7 @@ function respondToAsk(
 
 	if (interaction.data.name === "ask") {
 		const { options, resolved } = interaction.data;
-		prompt = options?.find((opt) => opt.name === "问题")?.value || "";
+		prompt = options?.find((opt) => opt.name === "问题")?.value ?? "";
 		const attachmentId = options?.find((opt) => opt.name === "图片")?.value;
 		const attachment = attachmentId && resolved?.attachments?.[attachmentId];
 		if (attachment) imageUrls.push(attachment.url);
@@ -287,13 +287,13 @@ async function submitQuote(
 		const question =
 			interaction.data.components
 				?.flatMap((row) => row.components ?? [])
-				.find((comp) => comp.custom_id === "question")?.value ?? "";
+				.find((component) => component.custom_id === "question")?.value ?? "";
 
 		await startAsk(env, interaction.id, {
 			prompt: `[用户 ${userName}]: ${question}\n\n${quotedText}`,
 			token: interaction.token,
 			channelId,
-			displayMessage: displayPrefix + formatQuestion(question),
+			displayMessage: `${displayPrefix}${formatQuestion(question)}`,
 			imageUrls,
 		});
 	} catch (e) {
@@ -435,7 +435,7 @@ async function readGeminiResponse(apiRes: Response): Promise<GeminiResponse> {
 		const chunks = text
 			.split(/\r?\n/)
 			.filter((line) => line.startsWith("data:"))
-			.map((line): GeminiResponse => JSON.parse(line.slice(5)));
+			.map((line): GeminiResponse => JSON.parse(line.substring(5)));
 		const candidates = chunks.flatMap((chunk) => chunk.candidates ?? []);
 		const parts = candidates.flatMap(
 			(candidate) => candidate.content?.parts ?? [],
@@ -487,8 +487,8 @@ function extractReply(
 		.filter((part) => !part.thought)
 		.map((part) => part.text)
 		.join("")
-		.replace(/\$\\rightarrow\$/g, "->")
-		.replace(/\$\\Rightarrow\$/g, "=>")
+		.replaceAll("$\\rightarrow$", "->")
+		.replaceAll("$\\Rightarrow$", "=>")
 		.trim();
 	if (replyText) return { replyText, isError: false };
 
@@ -642,7 +642,7 @@ function splitMessageChunks(text: string, maxLength: number): string[] {
 		const openFence = findOpenFence(chunk);
 
 		if (openFence) {
-			chunks.push(chunk + closingFence);
+			chunks.push(`${chunk}${closingFence}`);
 			const code = rest.replace(/^\n/, "");
 			const closed = code.replace(/^[ \t]*```[ \t]*(\n+|$)/, "");
 			remaining = closed === code ? `${openFence}\n${code}` : closed;
@@ -680,13 +680,13 @@ async function fetchImageAsBase64(
 	url: string,
 ): Promise<{ mimeType: string; data: string } | null> {
 	try {
-		const response = await fetch(url, {
+		const res = await fetch(url, {
 			signal: AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS),
 		});
-		const mimeType = response.headers.get("content-type") || "image/jpeg";
-		if (!response.ok || !SUPPORTED_IMAGE_TYPE.test(mimeType)) return null;
+		const mimeType = res.headers.get("content-type") || "image/jpeg";
+		if (!res.ok || !SUPPORTED_IMAGE_TYPE.test(mimeType)) return null;
 
-		const arrayBuffer = await response.arrayBuffer();
+		const arrayBuffer = await res.arrayBuffer();
 		const base64 = Buffer.from(arrayBuffer).toString("base64");
 		return { mimeType, data: base64 };
 	} catch (e) {

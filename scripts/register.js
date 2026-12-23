@@ -50,7 +50,7 @@ const commands = [
 
 async function registerCommands() {
 	const url = `https://discord.com/api/v10/applications/${APP_ID}/commands`;
-	const response = await fetch(url, {
+	const res = await fetch(url, {
 		method: "PUT",
 		headers: {
 			"Content-Type": "application/json",
@@ -59,12 +59,12 @@ async function registerCommands() {
 		body: JSON.stringify(commands),
 	});
 
-	if (response.ok) {
+	if (res.ok) {
 		console.log("斜杠命令注册成功 (Successfully registered slash commands)");
 	} else {
 		console.error(
 			"斜杠命令注册失败 (Failed to register slash commands)",
-			await response.text(),
+			await res.text(),
 		);
 	}
 }
