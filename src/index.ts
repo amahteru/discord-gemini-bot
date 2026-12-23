@@ -121,7 +121,7 @@ function extractTargetMessage(
 function emptyMessageResponse(): Response {
 	return Response.json({
 		type: 4,
-		data: { content: "这条消息没有可读取的文字或图片。", flags: 64 },
+		data: { content: "这条消息没有可读取的文字或图片", flags: 64 },
 	});
 }
 
@@ -133,16 +133,16 @@ function getHistoryKey(channelId: string): string {
 
 const HELP_TEXT = [
 	"**使用方法**",
-	"- `/ask`：向 AI 提问，可以附带一张图片。",
-	"- `/clear`：清除本频道的记忆，默认需要「管理消息」权限。",
-	"- `/help`：显示这份说明。",
+	"- `/ask`：向 AI 提问，可以附带一张图片",
+	"- `/clear`：清除本频道的记忆，默认需要「管理消息」权限",
+	"- `/help`：显示这份说明",
 	"",
 	"**右键菜单**",
 	"右键（手机上长按）一条消息，选择「应用」：",
-	"- **Ask Bot**：把这条消息直接发给 AI。",
-	"- **Quote & Ask**：引用这条消息，再输入你的问题。",
+	"- **Ask Bot**：把这条消息直接发给 AI",
+	"- **Quote & Ask**：引用这条消息，再输入你的问题",
 	"",
-	"同一个频道里的所有人共用一份对话记忆。",
+	"同一个频道里的所有人共用一份对话记忆",
 ].join("\n");
 
 function formatMessageLink(interaction: Interaction): string {
@@ -151,7 +151,7 @@ function formatMessageLink(interaction: Interaction): string {
 }
 
 function formatQuestion(question: string): string {
-	return `> **提问:** ${question.replaceAll("\n", "\n> ")}`;
+	return `> **提问：** ${question.replaceAll("\n", "\n> ")}`;
 }
 
 function getInteractionContext(interaction: Interaction): {
@@ -172,7 +172,7 @@ async function startAsk(env: Env, id: string, job: AskJob): Promise<void> {
 		console.error("Failed to start ask workflow:", e);
 		await sendReply(env, job.token, [
 			job.displayMessage,
-			"启动任务失败，请稍后再试。",
+			"启动任务失败，请稍后重试",
 		]).catch((e) => console.error("Failed to send error reply:", e));
 	}
 }
@@ -302,7 +302,7 @@ async function submitQuote(
 		await sendDiscordMessage(
 			env,
 			interaction.token,
-			"处理引用时发生内部错误。",
+			"处理引用失败，请稍后重试",
 		).catch((e) => console.error("Failed to send error reply:", e));
 	}
 }
@@ -351,7 +351,7 @@ export default {
 					await env.MEMORY_KV.delete(getHistoryKey(interaction.channel_id));
 					return Response.json({
 						type: 4,
-						data: { content: "已清除本频道的记忆。" },
+						data: { content: "已清除本频道的记忆" },
 					});
 				case "help":
 					return Response.json({
@@ -436,12 +436,12 @@ function extractReply(
 		);
 		if (apiRes.status === 429) {
 			return {
-				replyText: "抱歉，服务当前请求过多被限流，请稍候重试。",
+				replyText: "AI 服务请求过多，请稍后重试",
 				isError: true,
 			};
 		}
 		return {
-			replyText: `抱歉，AI 服务返回了错误 (${apiRes.status})，请稍后重试。`,
+			replyText: `AI 服务返回了错误 (${apiRes.status})，请稍后重试`,
 			isError: true,
 		};
 	}
@@ -461,13 +461,13 @@ function extractReply(
 	if (finishReason === "MAX_TOKENS") {
 		return {
 			replyText:
-				"抱歉，AI 在给出回答前就用完了输出长度上限，请简化问题或拆开提问。",
+				"AI 还没给出回答就达到了输出长度上限，请简化问题或拆开提问",
 			isError: true,
 		};
 	}
 	if (finishReason && finishReason !== "STOP") {
 		return {
-			replyText: `抱歉，内容生成被拦截。原因: ${finishReason}`,
+			replyText: `AI 未能给出回答，原因：${finishReason}`,
 			isError: true,
 		};
 	}
@@ -476,7 +476,7 @@ function extractReply(
 		JSON.stringify(apiData, null, 2),
 	);
 	return {
-		replyText: "抱歉，AI 返回了意外的响应格式，请稍后重试。",
+		replyText: "AI 服务返回了意外的响应格式，请稍后重试",
 		isError: true,
 	};
 }
@@ -569,12 +569,12 @@ async function handleAskCommand(
 				.catch((e) => console.error("Failed to save history to KV:", e));
 
 			if (apiData.candidates?.[0]?.finishReason === "MAX_TOKENS") {
-				sections.push("⚠️ 回答超出长度上限，后面的内容已被截断。");
+				sections.push("回答达到输出长度上限，后面的内容已被截断");
 			}
 			const failedImages = images.filter((image) => !image).length;
 			if (failedImages > 0) {
 				sections.push(
-					`⚠️ 有 ${failedImages} 张图片无法读取，AI 没有看到这些图片。`,
+					`有 ${failedImages} 张图片无法读取，AI 没有看到这些图片`,
 				);
 			}
 		}
@@ -584,9 +584,9 @@ async function handleAskCommand(
 		await saving;
 	} catch (e) {
 		console.error("Failed to handle ask command:", e);
-		let errorMessage = "请求 AI 服务时发生网络错误。";
+		let errorMessage = "请求 AI 服务失败，请稍后重试";
 		if (e instanceof Error && e.name === "TimeoutError") {
-			errorMessage = "请求超时，请稍后再试。";
+			errorMessage = "请求 AI 服务超时，请稍后重试";
 		}
 		await sendReply(env, token, [displayMessage, errorMessage]);
 	}
