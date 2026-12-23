@@ -603,8 +603,9 @@ async function handleAskCommand(
 				)
 				.catch((e) => console.error("Failed to save history to KV:", e));
 
-			if (apiData.candidates?.[0]?.finishReason === "MAX_TOKENS") {
-				sections.push("回答达到输出长度上限，后面的内容已被截断");
+			const finishReason = apiData.candidates?.[0]?.finishReason;
+			if (finishReason !== "STOP") {
+				sections.push(`回答中途中断，内容不完整，原因：${finishReason}`);
 			}
 			const failedImages = images.filter((image) => !image).length;
 			if (failedImages > 0) {
