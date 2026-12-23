@@ -6,7 +6,6 @@ export interface DiscordUser {
 
 interface DiscordMedia {
 	url: string;
-	proxy_url?: string;
 	content_type?: string;
 }
 

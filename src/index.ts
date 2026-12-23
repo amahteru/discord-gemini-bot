@@ -103,7 +103,7 @@ function extractTargetMessage(
 	]
 		.filter((item) => item !== undefined)
 		.filter((item) => (item.content_type ?? "image/").startsWith("image/"))
-		.map((item) => item.proxy_url || item.url);
+		.map((item) => item.url);
 	const images = [...new Set(media)];
 
 	if (!content.trim() && images.length === 0) return null;
