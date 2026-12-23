@@ -28,7 +28,7 @@ export interface DiscordComponent {
 	components?: DiscordComponent[];
 }
 
-export interface DiscordMessage {
+interface DiscordMessage {
 	content?: string;
 	author: DiscordUser;
 	message_snapshots?: { message: Omit<DiscordMessage, "author"> }[];

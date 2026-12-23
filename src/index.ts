@@ -530,9 +530,12 @@ async function handleAskCommand(
 				body: requestBody,
 				signal: AbortSignal.timeout(timeLeft()),
 			});
-			apiData = await apiRes.json<GeminiResponse>().catch(() => ({
-				error: { message: `Invalid JSON response: ${apiRes.statusText}` },
-			}));
+			apiData = await apiRes.json<GeminiResponse>().catch((e) => {
+				if (!(e instanceof SyntaxError)) throw e;
+				return {
+					error: { message: `Invalid JSON response: ${apiRes.statusText}` },
+				};
+			});
 
 			if (
 				apiRes.status < 500 ||
