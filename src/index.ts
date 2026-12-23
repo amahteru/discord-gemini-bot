@@ -64,6 +64,7 @@ function flattenComponents(
 	return components.flatMap((component) => [
 		component,
 		...flattenComponents(component.components),
+		...flattenComponents(component.items),
 		...flattenComponents(component.accessory && [component.accessory]),
 	]);
 }
@@ -83,11 +84,16 @@ function extractTargetMessage(
 	const components = flattenComponents([
 		...(targetMsg.components ?? []),
 		...(forwarded?.components ?? []),
+		...embeds.flatMap((embed) => embed.components ?? []),
 	]);
 	const content = [
 		targetMsg.content || forwarded?.content,
 		...embeds.map(formatEmbed),
-		...components.map((component) => component.content),
+		...components.flatMap((component) => [
+			component.label,
+			component.description,
+			component.content,
+		]),
 	]
 		.filter(Boolean)
 		.join("\n\n");
@@ -95,10 +101,7 @@ function extractTargetMessage(
 		...(targetMsg.attachments ?? []),
 		...(forwarded?.attachments ?? []),
 		...embeds.flatMap((embed) => [embed.image, embed.thumbnail]),
-		...components.flatMap((component) => [
-			component.media,
-			...(component.items ?? []).map((item) => item.media),
-		]),
+		...components.map((component) => component.media),
 	]
 		.filter((item) => item !== undefined)
 		.filter((item) => (item.content_type ?? "image/").startsWith("image/"))

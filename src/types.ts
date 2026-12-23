@@ -17,12 +17,15 @@ export interface DiscordEmbed {
 	footer?: { text: string };
 	image?: DiscordMedia;
 	thumbnail?: DiscordMedia;
+	components?: DiscordComponent[];
 }
 
 export interface DiscordComponent {
+	label?: string;
+	description?: string;
 	content?: string;
 	media?: DiscordMedia;
-	items?: { media: DiscordMedia }[];
+	items?: DiscordComponent[];
 	accessory?: DiscordComponent;
 	components?: DiscordComponent[];
 }
