@@ -408,20 +408,50 @@ function buildApiRequest(
 		contents: history,
 		generationConfig: {
 			maxOutputTokens: MAX_OUTPUT_TOKENS,
-			thinkingConfig: { thinkingLevel: env.GEMINI_THINKING_LEVEL || "high" },
+			thinkingConfig: {
+				thinkingLevel: env.GEMINI_THINKING_LEVEL || "high",
+				includeThoughts: true,
+			},
 		},
 		systemInstruction: env.SYSTEM_PROMPT
 			? { parts: [{ text: env.SYSTEM_PROMPT }] }
 			: undefined,
 	};
 	return {
-		url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+		url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
 		headers: {
 			"Content-Type": "application/json",
 			"x-goog-api-key": env.GEMINI_API_KEY,
 		},
 		body,
 	};
+}
+
+async function readGeminiResponse(apiRes: Response): Promise<GeminiResponse> {
+	try {
+		const text = await apiRes.text();
+		if (!apiRes.ok) return JSON.parse(text);
+
+		const chunks = text
+			.split(/\r?\n/)
+			.filter((line) => line.startsWith("data:"))
+			.map((line): GeminiResponse => JSON.parse(line.slice(5)));
+		const candidates = chunks.flatMap((chunk) => chunk.candidates ?? []);
+		const parts = candidates.flatMap(
+			(candidate) => candidate.content?.parts ?? [],
+		);
+		const finished = candidates.find((candidate) => candidate.finishReason);
+		const blocked = chunks.find((chunk) => chunk.promptFeedback?.blockReason);
+		if (!finished && !blocked) {
+			return {
+				error: chunks.at(-1)?.error ?? { message: "Incomplete stream" },
+			};
+		}
+		return { ...blocked, candidates: [{ ...finished, content: { parts } }] };
+	} catch (e) {
+		if (e instanceof Error && e.name === "TimeoutError") throw e;
+		return { error: { message: String(e) } };
+	}
 }
 
 function extractReply(
@@ -441,6 +471,13 @@ function extractReply(
 		}
 		return {
 			replyText: `AI 服务返回了错误 (${apiRes.status})，请稍后重试`,
+			isError: true,
+		};
+	}
+	if (apiData.error) {
+		console.error("Failed to read Gemini stream:", apiData.error.message);
+		return {
+			replyText: "AI 服务的回答中途中断，请稍后重试",
 			isError: true,
 		};
 	}
@@ -525,15 +562,12 @@ async function handleAskCommand(
 				body: requestBody,
 				signal: AbortSignal.timeout(timeLeft()),
 			});
-			apiData = await apiRes.json<GeminiResponse>().catch((e) => {
-				if (!(e instanceof SyntaxError)) throw e;
-				return {
-					error: { message: `Invalid JSON response: ${apiRes.statusText}` },
-				};
-			});
+			apiData = await readGeminiResponse(apiRes);
 
+			const shouldRetry =
+				apiRes.status >= 500 || (apiRes.ok && apiData.error !== undefined);
 			if (
-				apiRes.status < 500 ||
+				!shouldRetry ||
 				attempt >= MAX_RETRIES ||
 				timeLeft() < MIN_RETRY_TIME_MS
 			) {
