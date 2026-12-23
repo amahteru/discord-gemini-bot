@@ -385,7 +385,7 @@ const RETRY_DELAY_MS = 5000;
 const MIN_RETRY_TIME_MS = 10000;
 const IMAGE_FETCH_TIMEOUT_MS = 15000;
 const MAX_HISTORY_ROUNDS = 10;
-const MAX_OUTPUT_TOKENS = 8192;
+const MAX_OUTPUT_TOKENS = 32768;
 const MAX_MESSAGE_LENGTH = 2000;
 const QUOTE_TTL_SECONDS = 86400;
 
@@ -409,7 +409,7 @@ function buildApiRequest(
 		contents: history,
 		generationConfig: {
 			maxOutputTokens: MAX_OUTPUT_TOKENS,
-			thinkingConfig: { thinkingLevel: env.GEMINI_THINKING_LEVEL || "low" },
+			thinkingConfig: { thinkingLevel: env.GEMINI_THINKING_LEVEL || "high" },
 		},
 	};
 	if (env.SYSTEM_PROMPT) {
