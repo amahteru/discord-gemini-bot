@@ -308,7 +308,7 @@ async function submitQuote(
 }
 
 export class AskWorkflow extends WorkflowEntrypoint<Env, AskJob> {
-	async run(
+	override async run(
 		event: Readonly<WorkflowEvent<AskJob>>,
 		step: WorkflowStep,
 	): Promise<void> {
@@ -405,18 +405,16 @@ function buildApiRequest(
 	history: GeminiHistoryItem[],
 ): { url: string; headers: Record<string, string>; body: unknown } {
 	const model = env.GEMINI_MODEL || "gemini-helium";
-	const body: Record<string, unknown> = {
+	const body = {
 		contents: history,
 		generationConfig: {
 			maxOutputTokens: MAX_OUTPUT_TOKENS,
 			thinkingConfig: { thinkingLevel: env.GEMINI_THINKING_LEVEL || "high" },
 		},
+		systemInstruction: env.SYSTEM_PROMPT
+			? { parts: [{ text: env.SYSTEM_PROMPT }] }
+			: undefined,
 	};
-	if (env.SYSTEM_PROMPT) {
-		body.systemInstruction = {
-			parts: [{ text: env.SYSTEM_PROMPT }],
-		};
-	}
 	return {
 		url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
 		headers: {
@@ -490,9 +488,8 @@ async function sendReply(
 ): Promise<void> {
 	const chunks = splitMessageChunks(sections.join("\n\n"), MAX_MESSAGE_LENGTH);
 
-	await sendDiscordMessage(env, token, chunks[0]);
-	for (const chunk of chunks.slice(1)) {
-		await sendDiscordMessage(env, token, chunk, "POST");
+	for (const [index, chunk] of chunks.entries()) {
+		await sendDiscordMessage(env, token, chunk, index === 0 ? "PATCH" : "POST");
 	}
 }
 
